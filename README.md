@@ -1,0 +1,140 @@
+<!-- Copyright 2026 Infranet, PBC; Author: Ashish Thakwani
+SPDX-License-Identifier: BUSL-1.1
+Change Date: Four years after first public distribution of this version under BUSL-1.1.
+Change License: MPL-2.0 (see LICENSE). -->
+
+# Microstacks Stack
+
+Microstacks represents an application as a hierarchical stack of network
+dependencies. Each dependency receives a stable loopback endpoint derived from
+its position in that hierarchy. Application configuration therefore describes
+relationships such as `wordpress/mysql`, rather than infrastructure-assigned
+addresses.
+
+This repository contains the Go API for defining Block Stacks and projecting
+them into Docker as Vector Maps. The alpha release deliberately supports one
+Docker host. Multi-host transports and Kubernetes are outside this release.
+
+## Model
+
+A Block Stack is a filesystem definition. Its router is the enclosure of one
+root block; the root is either a component or a service.
+
+```text
+wordpress
+|-- /          component  wordpress:7.0.2
+`-- /mysql     service    mysql:9.7.1
+```
+
+Components virtualize routed transport paths. Services virtualize IP and port
+addresses. The composition rules are:
+
+```text
+Router    -> Component | Service
+Component -> Component | Service
+Service   -> Service
+```
+
+A Vector Map is the running projection of a Block Stack. Scaling adds another
+runtime execution, or vector, at the selected path while preserving its virtual
+address.
+
+## Go API
+
+```go
+package main
+
+import (
+	"log"
+
+	"github.com/microstacks/stack/block"
+	"github.com/microstacks/stack/component"
+	"github.com/microstacks/stack/hub"
+	"github.com/microstacks/stack/service"
+)
+
+func main() {
+	repository, err := hub.Connect(".")
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	wordpress, err := repository.Init("wordpress", block.Image{Name: "caddy", Version: "2"})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	root, err := wordpress.Root(component.Block(block.Image{
+		Name: "wordpress", Version: "7.0.2",
+	}))
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	_, err = root.Stack(service.Block(
+		block.Image{Name: "mysql", Version: "9.7.1"},
+		block.Tag("mysql"),
+	))
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	if err := repository.Commit("wordpress"); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+Deploy the committed definition with the runtime API:
+
+```go
+stacks, err := hub.Read(".", "wordpress")
+if err != nil {
+	log.Fatal(err)
+}
+
+docker, err := runtime.Connect("")
+if err != nil {
+	log.Fatal(err)
+}
+defer docker.Close()
+
+mapping, err := docker.Schedule(
+	stacks["wordpress"],
+	runtime.Name("wordpress.microstacks.local"),
+	runtime.Domain("wordpress.microstacks.local"),
+)
+if err != nil {
+	log.Fatal(err)
+}
+if err := docker.Deploy(mapping); err != nil {
+	log.Fatal(err)
+}
+```
+
+Add `github.com/microstacks/stack/runtime` to the imports in the complete
+program. The sibling alpha CLI checkout maps this public module path locally:
+
+```text
+replace github.com/microstacks/stack => ../stack
+```
+
+## Development
+
+```sh
+go test ./...
+go vet ./...
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for release requirements and
+[SECURITY.md](SECURITY.md) for vulnerability reporting.
+
+## License
+
+Copyright 2026 Infranet, PBC. Authored by Ashish Thakwani.
+
+Stack is source-available under the [Business Source License 1.1](LICENSE).
+It may be used for development and evaluation; production use requires a
+separate license until the change date. Each version transitions to the
+[Mozilla Public License 2.0](LICENSE-MPL) four years after it is first publicly
+distributed under BSL. Third-party dependencies retain their own licenses.

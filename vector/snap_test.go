@@ -1,0 +1,161 @@
+// Copyright 2026 Infranet, PBC
+// Author: Ashish Thakwani
+// SPDX-License-Identifier: BUSL-1.1
+// Change Date: Four years after first public distribution of this version under BUSL-1.1.
+// Change License: MPL-2.0 (see LICENSE).
+
+package vector
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/docker/docker/api/types"
+	imagetypes "github.com/docker/docker/api/types/image"
+	swarmtypes "github.com/docker/docker/api/types/swarm"
+	"github.com/docker/docker/errdefs"
+)
+
+func TestEnsurePullsCachedImage(t *testing.T) {
+	client := &registry{cached: true, stream: "{\"status\":\"Already exists\",\"id\":\"layer\"}\n"}
+	printed := capture(t, func() {
+		if err := ensure(context.Background(), client, "caddy:2"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(printed, "Ensuring image on target node: caddy:2") {
+		t.Fatalf("output = %q", printed)
+	}
+	if !strings.Contains(printed, "layer: Already exists") {
+		t.Fatalf("output = %q", printed)
+	}
+	if client.pulls != 1 {
+		t.Fatalf("pulls = %d, want 1", client.pulls)
+	}
+}
+
+func TestEnsureDisplaysImagePull(t *testing.T) {
+	client := &registry{stream: "{\"status\":\"Pulling from library/caddy\"}\n{\"status\":\"Pull complete\",\"id\":\"layer\"}\n"}
+	printed := capture(t, func() {
+		if err := ensure(context.Background(), client, "caddy:2"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(printed, "Ensuring image on target node: caddy:2") ||
+		!strings.Contains(printed, "Pulling from library/caddy") ||
+		!strings.Contains(printed, "layer: Pull complete") {
+		t.Fatalf("output = %q", printed)
+	}
+	if client.pulls != 1 {
+		t.Fatalf("pulls = %d, want 1", client.pulls)
+	}
+}
+
+func TestEnsureUsesCachedImageAfterPullFailure(t *testing.T) {
+	client := &registry{cached: true, failure: errors.New("registry denied access")}
+	printed := capture(t, func() {
+		if err := ensure(context.Background(), client, "private:test"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(printed, "Using target-local image after pull failed: private:test") {
+		t.Fatalf("output = %q", printed)
+	}
+	if client.pulls != 1 {
+		t.Fatalf("pulls = %d, want 1", client.pulls)
+	}
+}
+
+func TestSettledIgnoresReplacedFailure(t *testing.T) {
+	tasks := []swarmtypes.Task{
+		{DesiredState: swarmtypes.TaskStateShutdown, Status: swarmtypes.TaskStatus{State: swarmtypes.TaskStateFailed, Err: "old task"}},
+		{DesiredState: swarmtypes.TaskStateRunning, Status: swarmtypes.TaskStatus{State: swarmtypes.TaskStatePreparing}},
+	}
+	if ready, err := settled(tasks); ready || err != nil {
+		t.Fatalf("settled() = %v, %v; want false, nil", ready, err)
+	}
+	tasks[1].Status.State = swarmtypes.TaskStateRunning
+	if ready, err := settled(tasks); !ready || err != nil {
+		t.Fatalf("settled() = %v, %v; want true, nil", ready, err)
+	}
+}
+
+func TestSettledIgnoresReplacedRunningTask(t *testing.T) {
+	tasks := []swarmtypes.Task{
+		{
+			DesiredState: swarmtypes.TaskStateShutdown,
+			Status:       swarmtypes.TaskStatus{State: swarmtypes.TaskStateRunning},
+		},
+		{
+			DesiredState: swarmtypes.TaskStateRunning,
+			Status:       swarmtypes.TaskStatus{State: swarmtypes.TaskStatePreparing},
+		},
+	}
+	ready, err := settled(tasks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ready {
+		t.Fatal("replaced running task reported the vector ready")
+	}
+}
+
+func TestSettledReportsActiveFailure(t *testing.T) {
+	tasks := []swarmtypes.Task{{
+		DesiredState: swarmtypes.TaskStateRunning,
+		Status:       swarmtypes.TaskStatus{State: swarmtypes.TaskStateRejected, Err: "placement failed"},
+	}}
+	if ready, err := settled(tasks); ready || err == nil || !strings.Contains(err.Error(), "placement failed") {
+		t.Fatalf("settled() = %v, %v; want active task failure", ready, err)
+	}
+}
+
+type registry struct {
+	cached  bool
+	failure error
+	pulls   int
+	stream  string
+}
+
+func (current *registry) ImageInspectWithRaw(context.Context, string) (types.ImageInspect, []byte, error) {
+	if current.cached {
+		return types.ImageInspect{}, nil, nil
+	}
+	return types.ImageInspect{}, nil, errdefs.NotFound(errors.New("image not found"))
+}
+
+func (current *registry) ImagePull(context.Context, string, imagetypes.PullOptions) (io.ReadCloser, error) {
+	current.pulls++
+	if current.failure != nil {
+		return nil, current.failure
+	}
+	return io.NopCloser(strings.NewReader(current.stream)), nil
+}
+
+func capture(t *testing.T, function func()) string {
+	t.Helper()
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := os.Stdout
+	os.Stdout = write
+	defer func() { os.Stdout = original }()
+	function()
+	if err := write.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if _, err := io.Copy(&output, read); err != nil {
+		t.Fatal(err)
+	}
+	if err := read.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return output.String()
+}

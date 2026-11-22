@@ -1,0 +1,27 @@
+# Copyright 2026 Infranet, PBC
+# Author: Ashish Thakwani
+# SPDX-License-Identifier: BUSL-1.1
+# Change Date: Four years after first public distribution of this version under BUSL-1.1.
+# Change License: MPL-2.0 (see LICENSE).
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test ./...
+      - run: go vet ./...
