@@ -94,12 +94,17 @@ func Schedule(ctx context.Context, client *dockerclient.Client, source Stack, cu
 	return mapping, nil
 }
 
-// Deploy places and starts every staged vector on the local Docker node.
-func Deploy(ctx context.Context, client *dockerclient.Client, mapping Map) error {
+// Deploy places and starts every staged vector on one Docker Swarm node.
+func Deploy(ctx context.Context, client *dockerclient.Client, mapping Map, nodes ...string) error {
+	node := ""
+	if len(nodes) > 0 {
+		node = nodes[0]
+	}
 	return (Placement{
 		Context:   ctx,
 		Manager:   client,
 		Address:   mapping.Name,
+		Node:      node,
 		Recursive: true,
 	}).Snap()
 }

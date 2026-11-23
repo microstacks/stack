@@ -4,7 +4,7 @@
 // Change Date: Four years after first public distribution of this version under BUSL-1.1.
 // Change License: MPL-2.0 (see LICENSE).
 
-// Package runtime projects filesystem Block Stacks into a single Docker host.
+// Package runtime projects filesystem Block Stacks into Docker Swarm.
 package runtime
 
 import (
@@ -53,7 +53,7 @@ func Context(ctx context.Context) Connection {
 	}
 }
 
-// Connect opens a single Docker runtime. An empty endpoint uses DOCKER_HOST or
+// Connect opens a Docker Swarm manager. An empty endpoint uses DOCKER_HOST or
 // the platform default Docker socket.
 func Connect(endpoint string, options ...Connection) (Runtime, error) {
 	settings := connection{context: context.Background()}
@@ -95,6 +95,18 @@ type request struct {
 	manager string
 }
 
+type placement struct {
+	node string
+}
+
+// Placement configures where a staged Vector Map is started.
+type Placement func(*placement)
+
+// Node selects a Swarm node by ID, hostname, or node IP.
+func Node(value string) Placement {
+	return func(current *placement) { current.node = strings.TrimSpace(value) }
+}
+
 // Option configures Vector Map scheduling.
 type Option func(*request)
 
@@ -127,15 +139,9 @@ func (current Runtime) Schedule(source hub.Stack, options ...Option) (Map, error
 	for _, option := range options {
 		option(&settings)
 	}
-	projected := vector.Stack{Location: source.Location}
-	for _, instance := range source.Blocks {
-		spec, err := current.projector.Spec(instance)
-		if err != nil {
-			return Map{}, err
-		}
-		projected.Blocks = append(projected.Blocks, swarmtypes.Service{
-			ID: instance.Inspect().Hash, Spec: spec,
-		})
+	projected, err := current.project(source)
+	if err != nil {
+		return Map{}, err
 	}
 	mapping, err := vector.Schedule(current.context, current.manager, projected, vector.Deployment{
 		Control: source.Name,
@@ -159,9 +165,69 @@ func (current Runtime) Schedule(source hub.Stack, options ...Option) (Map, error
 	}, nil
 }
 
-// Deploy starts every staged vector on the local Docker node.
-func (current Runtime) Deploy(mapping Map) error {
-	return vector.Deploy(current.context, current.manager, mapping.docker)
+// Scale adds one staged vector at a path using its filesystem Block Stack.
+func (current Runtime) Scale(target string, sources ...hub.Stack) error {
+	if len(sources) != 1 || strings.TrimSpace(sources[0].Name) == "" {
+		return fmt.Errorf("Block Stack is required")
+	}
+	projected, err := current.project(sources[0])
+	if err != nil {
+		return err
+	}
+	return vector.Scale(current.context, current.manager, target, projected.Blocks...)
+}
+
+// Project compares one Vector Map with its filesystem Block Stack.
+func (current Runtime) Project(mapping vector.Map, sources ...hub.Stack) ([]vector.Projection, error) {
+	if len(sources) != 1 || strings.TrimSpace(sources[0].Name) == "" {
+		return nil, fmt.Errorf("Block Stack is required")
+	}
+	projected, err := current.project(sources[0])
+	if err != nil {
+		return nil, err
+	}
+	return (vector.Model{
+		Context: current.context,
+		Client:  current.manager,
+		Map:     mapping,
+		Sources: projected.Blocks,
+	}).Project()
+}
+
+// Upgrade reconciles one vector target with its filesystem Block Stack.
+func (current Runtime) Upgrade(target string, sources ...hub.Stack) error {
+	if len(sources) != 1 || strings.TrimSpace(sources[0].Name) == "" {
+		return fmt.Errorf("Block Stack is required")
+	}
+	projected, err := current.project(sources[0])
+	if err != nil {
+		return err
+	}
+	catalog := vector.Catalog{sources[0].Name: projected}
+	return vector.Upgrade(current.context, current.manager, &catalog, target)
+}
+
+func (current Runtime) project(source hub.Stack) (vector.Stack, error) {
+	projected := vector.Stack{Location: source.Location}
+	for _, instance := range source.Blocks {
+		spec, err := current.projector.Spec(instance)
+		if err != nil {
+			return vector.Stack{}, err
+		}
+		projected.Blocks = append(projected.Blocks, swarmtypes.Service{
+			ID: instance.Inspect().Hash, Spec: spec,
+		})
+	}
+	return projected, nil
+}
+
+// Deploy starts every staged vector on one Docker Swarm node.
+func (current Runtime) Deploy(mapping Map, options ...Placement) error {
+	settings := placement{}
+	for _, option := range options {
+		option(&settings)
+	}
+	return vector.Deploy(current.context, current.manager, mapping.docker, settings.node)
 }
 
 // Maps lists Vector Maps scheduled on this runtime.

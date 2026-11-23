@@ -11,12 +11,34 @@ import (
 	"testing"
 
 	"github.com/microstacks/stack/hub"
+	"github.com/microstacks/stack/vector"
 )
 
 func TestScheduleRequiresBlockStack(t *testing.T) {
 	_, err := (Runtime{}).Schedule(hub.Stack{})
 	if err == nil || !strings.Contains(err.Error(), "Block Stack is required") {
 		t.Fatalf("Schedule error = %v", err)
+	}
+}
+
+func TestScaleRequiresBlockStack(t *testing.T) {
+	err := (Runtime{}).Scale("example.local/redis")
+	if err == nil || !strings.Contains(err.Error(), "Block Stack is required") {
+		t.Fatalf("Scale error = %v", err)
+	}
+}
+
+func TestProjectRequiresBlockStack(t *testing.T) {
+	_, err := (Runtime{}).Project(vector.Map{})
+	if err == nil || !strings.Contains(err.Error(), "Block Stack is required") {
+		t.Fatalf("Project error = %v", err)
+	}
+}
+
+func TestUpgradeRequiresBlockStack(t *testing.T) {
+	err := (Runtime{}).Upgrade("example.local/1")
+	if err == nil || !strings.Contains(err.Error(), "Block Stack is required") {
+		t.Fatalf("Upgrade error = %v", err)
 	}
 }
 
@@ -33,5 +55,13 @@ func TestOptionsNormalizeValues(t *testing.T) {
 	if settings.name != "example.local" || settings.address != "127.0.0.1" ||
 		settings.domain != "example.local." || settings.manager != "tcp://127.0.0.1:2375" {
 		t.Fatalf("unexpected settings: %#v", settings)
+	}
+}
+
+func TestNodeNormalizesSelector(t *testing.T) {
+	settings := placement{}
+	Node(" worker-1 ")(&settings)
+	if settings.node != "worker-1" {
+		t.Fatalf("node = %q, want worker-1", settings.node)
 	}
 }

@@ -23,15 +23,11 @@ type Placement struct {
 	Context   context.Context
 	Manager   *dockerclient.Client
 	Address   string
+	Node      string
 	Recursive bool
 }
 
 func (current Placement) Snap() error {
-	target, err := local(current.Context, current.Manager)
-	if err != nil {
-		return err
-	}
-
 	mapping, path, index, err := ParseTarget(current.Context, current.Manager, current.Address)
 	if err != nil {
 		return err
@@ -41,16 +37,43 @@ func (current Placement) Snap() error {
 		return err
 	}
 	selected := choose(vectors, mapping.Name, current.Address, path, index, current.Recursive)
+	selected = pending(selected)
 	if len(selected) == 0 {
 		return fmt.Errorf("no staged vectors match %s", current.Address)
 	}
+	cluster := nodes{context: current.Context, manager: current.Manager}
+	node, err := cluster.find(current.Node)
+	if err != nil {
+		return err
+	}
+	target, closeTarget, err := cluster.connect(node, current.Node)
+	if err != nil {
+		return err
+	}
+	if closeTarget {
+		defer target.Close()
+	}
+	if err := prepare(current.Context, target, swarm(selected[0].Service)); err != nil {
+		return fmt.Errorf("prepare Swarm node %s: %w", node.Description.Hostname, err)
+	}
 	for _, vector := range selected {
-		if _, err := vector.place(current.Manager, target.ID, ""); err != nil {
+		if _, err := vector.place(target, node.ID, ""); err != nil {
 			return err
 		}
-		fmt.Printf("Vector snapped: %s -> %s\n", VectorAddress(vector.Map, vector.Path, vector.Type, vector.Index), target.ID)
+		fmt.Printf("Vector snapped: %s -> %s\n", VectorAddress(vector.Map, vector.Path, vector.Type, vector.Index), node.ID)
 	}
 	return nil
+}
+
+func pending(vectors []Instance) []Instance {
+	var selected []Instance
+	for _, current := range vectors {
+		mode := current.Service.Spec.Mode.Replicated
+		if mode != nil && mode.Replicas != nil && *mode.Replicas == 0 {
+			selected = append(selected, current)
+		}
+	}
+	return selected
 }
 
 func choose(vectors []Instance, mapName, address, path string, index int, recursive bool) []Instance {

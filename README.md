@@ -12,8 +12,9 @@ relationships such as `wordpress/mysql`, rather than infrastructure-assigned
 addresses.
 
 This repository contains the Go API for defining Block Stacks and projecting
-them into Docker as Vector Maps. The alpha release deliberately supports one
-Docker host. Multi-host transports and Kubernetes are outside this release.
+them into Docker as Vector Maps. The alpha release supports placement across
+nodes in one Docker Swarm. Kubernetes and cross-cloud transports are outside
+this release.
 
 ## Model
 
@@ -111,6 +112,21 @@ if err := docker.Deploy(mapping); err != nil {
 	log.Fatal(err)
 }
 ```
+
+Select a Swarm node by ID, hostname, or node IP when the whole map should run
+there:
+
+```go
+if err := docker.Deploy(mapping, runtime.Node("worker-1")); err != nil {
+	log.Fatal(err)
+}
+```
+
+The CLI can place individual vectors on different nodes after scheduling the
+map. Worker Docker API endpoints are read from the
+`com.microstacks.runtime.docker.endpoint` Swarm node label. Microstacks uses
+that endpoint to pull images and prepare the selected node before updating
+the Swarm service placement constraint.
 
 Add `github.com/microstacks/stack/runtime` to the imports in the complete
 program. The sibling alpha CLI checkout maps this public module path locally:

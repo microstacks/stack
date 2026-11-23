@@ -17,7 +17,7 @@ import (
 	"github.com/microstacks/stack/block"
 )
 
-// Connect opens the single Docker runtime used by a local Microstacks host.
+// Connect opens the Docker Swarm manager used by a Microstacks runtime.
 func Connect(endpoint string) (Docker, error) {
 	options := []engine.Opt{engine.WithAPIVersionNegotiation()}
 	if endpoint == "" || endpoint == "localhost" {

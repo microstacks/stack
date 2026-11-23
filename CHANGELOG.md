@@ -5,6 +5,13 @@ Change License: MPL-2.0 (see LICENSE). -->
 
 # Changelog
 
+## v0.1.0-alpha.2
+
+- Add Docker Swarm node selection for vector placement.
+- Pull workload images and prepare the selected node.
+- Start one idempotent privileged host agent per participating Swarm node.
+- Keep multi-node data traffic on the existing trusted Swarm network.
+
 ## v0.1.0-alpha.1
 
 - Define filesystem-backed Block Stacks through the public Go API.

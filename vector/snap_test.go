@@ -115,6 +115,19 @@ func TestSettledReportsActiveFailure(t *testing.T) {
 	}
 }
 
+func TestPendingSelectsStagedVectors(t *testing.T) {
+	staged := uint64(0)
+	running := uint64(1)
+	vectors := []Instance{
+		{Service: swarmtypes.Service{Spec: swarmtypes.ServiceSpec{Mode: swarmtypes.ServiceMode{Replicated: &swarmtypes.ReplicatedService{Replicas: &running}}}}},
+		{Service: swarmtypes.Service{Spec: swarmtypes.ServiceSpec{Mode: swarmtypes.ServiceMode{Replicated: &swarmtypes.ReplicatedService{Replicas: &staged}}}}},
+	}
+	selected := pending(vectors)
+	if len(selected) != 1 || selected[0].Service.Spec.Mode.Replicated.Replicas == nil || *selected[0].Service.Spec.Mode.Replicated.Replicas != 0 {
+		t.Fatalf("pending() = %#v, want one staged vector", selected)
+	}
+}
+
 type registry struct {
 	cached  bool
 	failure error
