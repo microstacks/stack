@@ -95,8 +95,8 @@ func (cluster swarm) Spec(instance block.Block) (swarmtypes.ServiceSpec, error) 
 	mounts := []mount.Mount{
 		{
 			Type:   mount.TypeVolume,
-			Source: "init",
-			Target: "/init",
+			Source: OVERLAYVOLUME,
+			Target: OVERLAYDIR,
 		},
 	}
 	for _, volume := range config.Volumes {
@@ -137,7 +137,7 @@ func (cluster swarm) Spec(instance block.Block) (swarmtypes.ServiceSpec, error) 
 
 	// Gateways run under the same supervisor as other blocks so they can serve
 	// DNS, tunnels, and endpoint imports while the gateway process runs.
-	command := []string{INIT, "-D"}
+	command := []string{OVERLAY, "-D"}
 	var args []string
 	if len(config.Command) > 0 || len(config.Args) > 0 {
 		args = append(config.Command, config.Args...)
@@ -305,7 +305,7 @@ func unwrap(args []string) []string {
 	if len(args) < 2 {
 		return args
 	}
-	if args[0] != INIT && args[0] != "/bin/init" {
+	if args[0] != OVERLAY && args[0] != "/bin/overlay" {
 		return args
 	}
 	if args[1] != "-D" {

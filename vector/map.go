@@ -31,6 +31,7 @@ import (
 	"github.com/docker/docker/pkg/jsonmessage"
 	"github.com/docker/docker/pkg/stdcopy"
 	"github.com/microstacks/stack/block"
+	"github.com/microstacks/stack/docker"
 	"github.com/moby/term"
 )
 
@@ -348,7 +349,7 @@ func (current Instance) Flows() ([]byte, error) {
 		return nil, fmt.Errorf("vector %s is not running", VectorAddress(current.Map, current.Path, current.Type, current.Index))
 	}
 	execution, err := current.client.ContainerExecCreate(current.ctx, containerID, container.ExecOptions{
-		Cmd:          []string{"/init/init", "flow"},
+		Cmd:          []string{docker.OVERLAY, "flow"},
 		User:         "root",
 		AttachStdout: true,
 		AttachStderr: true,

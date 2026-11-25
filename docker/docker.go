@@ -13,14 +13,16 @@ import (
 )
 
 const (
-	INIT      = "/init/init"
-	SOCKET    = "/var/run/docker.sock"
-	HTTPPORT  = "com.microstacks.gateway.http.port"
-	IDENTITY  = "com.microstacks.identity"
-	BRIDGED   = "com.microstacks.bridge"
-	SWARM     = "MICROSTACKS_SWARM_ENDPOINT"
-	BLOCKPATH = "com.microstacks.path"
-	EDGEADDR  = "MICROSTACKS_EDGE_ADDRESS"
+	OVERLAY       = "/overlay/overlay"
+	OVERLAYDIR    = "/overlay"
+	OVERLAYVOLUME = "overlay"
+	SOCKET        = "/var/run/docker.sock"
+	HTTPPORT      = "com.microstacks.gateway.http.port"
+	IDENTITY      = "com.microstacks.identity"
+	BRIDGED       = "com.microstacks.bridge"
+	SWARM         = "MICROSTACKS_SWARM_ENDPOINT"
+	BLOCKPATH     = "com.microstacks.path"
+	EDGEADDR      = "MICROSTACKS_EDGE_ADDRESS"
 )
 
 type Docker struct {

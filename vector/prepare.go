@@ -18,11 +18,12 @@ import (
 	swarmtypes "github.com/docker/docker/api/types/swarm"
 	"github.com/docker/docker/api/types/volume"
 	dockerclient "github.com/docker/docker/client"
+	"github.com/microstacks/stack/docker"
 )
 
 const (
-	defaultInitImage = "microstacks/init:0.1.0-alpha.2"
-	hostInitName     = "microstacks-host-init"
+	defaultOverlayImage = "microstacks/overlay:0.1.0-alpha.2"
+	hostOverlayName     = "microstacks-host-overlay"
 )
 
 func prepare(ctx context.Context, client *dockerclient.Client, manager string) error {
@@ -30,15 +31,15 @@ func prepare(ctx context.Context, client *dockerclient.Client, manager string) e
 	if manager == "" {
 		return fmt.Errorf("vector has no Docker manager endpoint")
 	}
-	image := strings.TrimSpace(os.Getenv("MICROSTACKS_INIT_IMAGE"))
+	image := strings.TrimSpace(os.Getenv("MICROSTACKS_OVERLAY_IMAGE"))
 	if image == "" {
-		image = defaultInitImage
+		image = defaultOverlayImage
 	}
 	fmt.Printf("Preparing target node with %s\n", image)
 	if err := ensure(ctx, client, image); err != nil {
 		return err
 	}
-	if err := volumeInit(ctx, client, image); err != nil {
+	if err := populate(ctx, client, image); err != nil {
 		return err
 	}
 	if err := directories(ctx, client, image); err != nil {
@@ -47,33 +48,33 @@ func prepare(ctx context.Context, client *dockerclient.Client, manager string) e
 	return agent(ctx, client, image, manager)
 }
 
-func volumeInit(ctx context.Context, client *dockerclient.Client, image string) error {
-	if _, err := client.VolumeInspect(ctx, "init"); err != nil {
-		if _, err := client.VolumeCreate(ctx, volume.CreateOptions{Name: "init", Driver: "local"}); err != nil {
-			return fmt.Errorf("create init volume: %w", err)
+func populate(ctx context.Context, client *dockerclient.Client, image string) error {
+	if _, err := client.VolumeInspect(ctx, docker.OVERLAYVOLUME); err != nil {
+		if _, err := client.VolumeCreate(ctx, volume.CreateOptions{Name: docker.OVERLAYVOLUME, Driver: "local"}); err != nil {
+			return fmt.Errorf("create Overlay volume: %w", err)
 		}
 	}
-	config := &container.Config{Image: image}
+	config := &container.Config{Image: image, Cmd: strslice.StrSlice{"populate"}}
 	host := &container.HostConfig{
 		AutoRemove: true,
-		Mounts:     []mount.Mount{{Type: mount.TypeVolume, Source: "init", Target: "/init"}},
+		Mounts:     []mount.Mount{{Type: mount.TypeVolume, Source: docker.OVERLAYVOLUME, Target: docker.OVERLAYDIR}},
 	}
 	created, err := client.ContainerCreate(ctx, config, host, nil, nil, "")
 	if err != nil {
-		return fmt.Errorf("create init bootstrap: %w", err)
+		return fmt.Errorf("create Overlay bootstrap: %w", err)
 	}
 	if err := client.ContainerStart(ctx, created.ID, container.StartOptions{}); err != nil {
-		return fmt.Errorf("start init bootstrap: %w", err)
+		return fmt.Errorf("start Overlay bootstrap: %w", err)
 	}
 	status, failures := client.ContainerWait(ctx, created.ID, container.WaitConditionNotRunning)
 	select {
 	case err := <-failures:
 		if err != nil {
-			return fmt.Errorf("wait for init bootstrap: %w", err)
+			return fmt.Errorf("wait for Overlay bootstrap: %w", err)
 		}
 	case result := <-status:
 		if result.StatusCode != 0 {
-			return fmt.Errorf("init bootstrap exited with status %d", result.StatusCode)
+			return fmt.Errorf("Overlay bootstrap exited with status %d", result.StatusCode)
 		}
 	}
 	return nil
@@ -111,16 +112,16 @@ func directories(ctx context.Context, client *dockerclient.Client, image string)
 }
 
 func agent(ctx context.Context, client *dockerclient.Client, image, manager string) error {
-	if current, err := client.ContainerInspect(ctx, hostInitName); err == nil {
+	if current, err := client.ContainerInspect(ctx, hostOverlayName); err == nil {
 		if current.State != nil && current.State.Running && current.Config != nil && current.Config.Image == image &&
 			environment(current.Config.Env, "MICROSTACKS_SWARM_ENDPOINT") == manager {
 			return nil
 		}
 		if err := client.ContainerRemove(ctx, current.ID, container.RemoveOptions{Force: true}); err != nil {
-			return fmt.Errorf("replace host init: %w", err)
+			return fmt.Errorf("replace Overlay host agent: %w", err)
 		}
 	} else if !dockerclient.IsErrNotFound(err) {
-		return fmt.Errorf("inspect host init: %w", err)
+		return fmt.Errorf("inspect Overlay host agent: %w", err)
 	}
 	config := &container.Config{
 		Image: image,
@@ -139,18 +140,18 @@ func agent(ctx context.Context, client *dockerclient.Client, image, manager stri
 			Name: container.RestartPolicyUnlessStopped,
 		},
 		Mounts: []mount.Mount{
-			{Type: mount.TypeVolume, Source: "init", Target: "/init"},
+			{Type: mount.TypeVolume, Source: docker.OVERLAYVOLUME, Target: docker.OVERLAYDIR},
 			{Type: mount.TypeBind, Source: "/run/microstacks", Target: "/run/microstacks"},
 			{Type: mount.TypeBind, Source: "/sys/fs/bpf", Target: "/sys/fs/bpf"},
 			{Type: mount.TypeBind, Source: "/var/run/docker.sock", Target: "/var/run/docker.sock"},
 		},
 	}
-	created, err := client.ContainerCreate(ctx, config, host, nil, nil, hostInitName)
+	created, err := client.ContainerCreate(ctx, config, host, nil, nil, hostOverlayName)
 	if err != nil {
-		return fmt.Errorf("create host init: %w", err)
+		return fmt.Errorf("create Overlay host agent: %w", err)
 	}
 	if err := client.ContainerStart(ctx, created.ID, container.StartOptions{}); err != nil {
-		return fmt.Errorf("start host init: %w", err)
+		return fmt.Errorf("start Overlay host agent: %w", err)
 	}
 	return nil
 }
