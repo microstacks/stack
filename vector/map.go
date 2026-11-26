@@ -314,6 +314,11 @@ func (mapping Map) List() ([]Instance, error) {
 	return vectors(mapping.context, mapping.client, mapping.Name)
 }
 
+// Entries lists vectors and declared dependency records in the map.
+func (mapping Map) Entries() ([]Instance, error) {
+	return services(mapping.context, mapping.client, mapping.Name)
+}
+
 func (mapping Map) Find(address string) (Instance, error) {
 	vectors, err := mapping.List()
 	if err != nil {
