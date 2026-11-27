@@ -19,6 +19,8 @@ import (
 
 // Deployment describes one Vector Map staged from one filesystem Block Stack.
 type Deployment struct {
+	Context context.Context
+	Client  *dockerclient.Client
 	Control string
 	Name    string
 	Address string
@@ -37,13 +39,13 @@ type Stack struct {
 type Catalog map[string]Stack
 
 // Stage creates a Vector Map from a projected Block Stack without starting it.
-func Stage(ctx context.Context, client *dockerclient.Client, source Stack, current Deployment) (Map, error) {
+func (current Deployment) Stage(source Stack) (Map, error) {
 	if len(source.Blocks) == 0 {
 		return Map{}, fmt.Errorf("block stack %s has no blocks", current.Control)
 	}
 	mapping, err := CreateMap(
-		ctx,
-		client,
+		current.Context,
+		current.Client,
 		current.Control,
 		current.Name,
 		current.Address,
@@ -77,7 +79,7 @@ func Stage(ctx context.Context, client *dockerclient.Client, source Stack, curre
 		}
 		count++
 		if gateway(instance.Type) {
-			gatewayDNS, err = waitForGatewayDNS(ctx, client, instance.Service.ID, mapping.Network)
+			gatewayDNS, err = mapping.wait(instance.Service.ID)
 			if err != nil {
 				return Map{}, err
 			}
@@ -95,14 +97,14 @@ func Stage(ctx context.Context, client *dockerclient.Client, source Stack, curre
 }
 
 // Deploy places and starts every staged vector on one Docker Swarm node.
-func Deploy(ctx context.Context, client *dockerclient.Client, mapping Map, nodes ...string) error {
+func (mapping Map) Deploy(nodes ...string) error {
 	node := ""
 	if len(nodes) > 0 {
 		node = nodes[0]
 	}
 	return (Placement{
-		Context:   ctx,
-		Manager:   client,
+		Context:   mapping.context,
+		Manager:   mapping.client,
 		Address:   mapping.Name,
 		Node:      node,
 		Recursive: true,
@@ -116,14 +118,14 @@ func advertise(address string) string {
 	return address
 }
 
-func waitForGatewayDNS(ctx context.Context, client *dockerclient.Client, service, network string) (string, error) {
+func (mapping Map) wait(service string) (string, error) {
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		current, _, err := client.ServiceInspectWithRaw(ctx, service, types.ServiceInspectOptions{})
+		current, _, err := mapping.client.ServiceInspectWithRaw(mapping.context, service, types.ServiceInspectOptions{})
 		if err != nil {
 			return "", err
 		}
-		if address := GatewayDNS(current, network); address != "" {
+		if address := GatewayDNS(current, mapping.Network); address != "" {
 			return address, nil
 		}
 		time.Sleep(100 * time.Millisecond)

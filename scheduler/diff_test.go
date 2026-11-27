@@ -7,10 +7,12 @@
 package scheduler
 
 import (
+	"slices"
+	"testing"
+
 	swarmtypes "github.com/docker/docker/api/types/swarm"
 	"github.com/microstacks/stack/block"
 	"github.com/microstacks/stack/vector"
-	"testing"
 )
 
 func TestCompareNoChanges(t *testing.T) {
@@ -80,5 +82,19 @@ func TestCompareIgnoresEngineDefaults(t *testing.T) {
 	changes := compare([]vector.Projection{{Address: "map/1", Source: &source, Vector: &current, Spec: &desired}})
 	if len(changes) != 0 {
 		t.Fatalf("compare returned engine defaults as changes: %#v", changes)
+	}
+}
+
+func TestDetailsPreserveFieldPaths(t *testing.T) {
+	desired := []byte(`{"args":["start","new"],"labels":[{"key":"b","value":"new"},{"key":"a","value":"same"}],"mounts":[{"target":"/data","source":"new"}],"absent":null,"size":9007199254740993}`)
+	actual := []byte(`{"args":["start","old"],"labels":[{"key":"a","value":"same"},{"key":"b","value":"old"}],"mounts":[{"target":"/data","source":"old"}],"size":9007199254740992}`)
+	want := []Detail{
+		{Field: "args[1]", Block: "new", Vector: "old"},
+		{Field: "labels.b.value", Block: "new", Vector: "old"},
+		{Field: "mounts./data.source", Block: "new", Vector: "old"},
+		{Field: "size", Block: "9007199254740993", Vector: "9007199254740992"},
+	}
+	if got := details(desired, actual); !slices.Equal(got, want) {
+		t.Fatalf("details = %+v, want %+v", got, want)
 	}
 }

@@ -10,6 +10,7 @@ package image
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -113,32 +114,34 @@ func remote(image string) (*container.Config, error) {
 		return nil, err
 	}
 
-	client := &http.Client{}
-	token := ""
-	body, err := request(client, target.manifest(target.ref), target.repository, accept, token)
-	if challenge, ok := err.(challenge); ok {
-		token, err = authenticate(client, challenge, target.repository)
+	return target.load()
+}
+
+func (target *registry) load() (*container.Config, error) {
+	reply, err := target.fetch(target.manifest(target.ref), accept)
+	if reply.challenge != nil {
+		target.token, err = target.authenticate(*reply.challenge)
 		if err != nil {
 			return nil, err
 		}
-		body, err = request(client, target.manifest(target.ref), target.repository, accept, token)
+		reply, err = target.fetch(target.manifest(target.ref), accept)
 	}
 	if err != nil {
 		return nil, err
 	}
 
-	descriptor, err := configuration(client, target, body, token)
+	descriptor, err := target.configuration(reply.body)
 	if err != nil {
 		return nil, err
 	}
 
-	body, err = request(client, target.blob(descriptor.Digest), target.repository, "", token)
+	reply, err = target.fetch(target.blob(descriptor.Digest))
 	if err != nil {
 		return nil, err
 	}
 
 	var payload config
-	if err := json.Unmarshal(body, &payload); err != nil {
+	if err := json.Unmarshal(reply.body, &payload); err != nil {
 		return nil, err
 	}
 	if payload.Config == nil {
@@ -148,6 +151,8 @@ func remote(image string) (*container.Config, error) {
 }
 
 type registry struct {
+	client     *http.Client
+	token      string
 	registry   string
 	repository string
 	ref        string
@@ -158,14 +163,15 @@ func locate(image string) (registry, error) {
 	if err != nil {
 		return registry{}, err
 	}
-	named = reference.TagNameOnly(named)
-
-	ref := "latest"
-	if tagged, ok := named.(reference.NamedTagged); ok {
-		ref = tagged.Tag()
+	parts := reference.ReferenceRegexp.FindStringSubmatch(named.String())
+	if len(parts) != 4 {
+		return registry{}, fmt.Errorf("invalid image reference %q", image)
 	}
-	if canonical, ok := named.(reference.Canonical); ok {
-		ref = canonical.Digest().String()
+	ref := parts[2]
+	if parts[3] != "" {
+		ref = parts[3]
+	} else if ref == "" {
+		ref = "latest"
 	}
 
 	host := reference.Domain(named)
@@ -174,6 +180,7 @@ func locate(image string) (registry, error) {
 	}
 
 	return registry{
+		client:     &http.Client{},
 		registry:   host,
 		repository: reference.Path(named),
 		ref:        ref,
@@ -188,7 +195,14 @@ func (target registry) blob(digest string) string {
 	return fmt.Sprintf("https://%s/v2/%s/blobs/%s", target.registry, target.repository, url.PathEscape(digest))
 }
 
-type challenge map[string]string
+type challenge struct {
+	realm, service, scope string
+}
+
+type reply struct {
+	body      []byte
+	challenge *challenge
+}
 
 type descriptor struct {
 	MediaType string  `json:"mediaType"`
@@ -219,56 +233,50 @@ var accept = strings.Join([]string{
 	"application/vnd.docker.distribution.manifest.v2+json",
 }, ", ")
 
-func (challenge challenge) Error() string {
-	return "registry authentication required"
-}
-
-func request(client *http.Client, address string, repository string, accept string, token string) ([]byte, error) {
+func (target registry) fetch(address string, media ...string) (reply, error) {
 	request, err := http.NewRequest(http.MethodGet, address, nil)
 	if err != nil {
-		return nil, err
+		return reply{}, err
 	}
-	if accept != "" {
-		request.Header.Set("Accept", accept)
+	if len(media) > 0 && media[0] != "" {
+		request.Header.Set("Accept", media[0])
 	}
-	if token != "" {
-		request.Header.Set("Authorization", "Bearer "+token)
+	if target.token != "" {
+		request.Header.Set("Authorization", "Bearer "+target.token)
 	}
 
-	response, err := client.Do(request)
+	response, err := target.client.Do(request)
 	if err != nil {
-		return nil, err
+		return reply{}, err
 	}
 	defer response.Body.Close()
 
 	if response.StatusCode == http.StatusUnauthorized {
 		challenge := parse(response.Header.Get("WWW-Authenticate"))
-		if challenge["scope"] == "" {
-			challenge["scope"] = "repository:" + repository + ":pull"
-		}
-		return nil, challenge
+		return reply{challenge: &challenge}, errors.New("registry authentication required")
 	}
 
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return nil, fmt.Errorf("registry request failed: %s", response.Status)
+		return reply{}, fmt.Errorf("registry request failed: %s", response.Status)
 	}
 
-	return io.ReadAll(response.Body)
+	body, err := io.ReadAll(response.Body)
+	return reply{body: body}, err
 }
 
-func authenticate(client *http.Client, challenge challenge, repository string) (string, error) {
-	realm := challenge["realm"]
+func (target registry) authenticate(challenge challenge) (string, error) {
+	realm := challenge.realm
 	if realm == "" {
 		return "", fmt.Errorf("registry authentication challenge missing realm")
 	}
 
 	values := url.Values{}
-	if service := challenge["service"]; service != "" {
+	if service := challenge.service; service != "" {
 		values.Set("service", service)
 	}
-	scope := challenge["scope"]
+	scope := challenge.scope
 	if scope == "" {
-		scope = "repository:" + repository + ":pull"
+		scope = "repository:" + target.repository + ":pull"
 	}
 	values.Set("scope", scope)
 
@@ -279,7 +287,7 @@ func authenticate(client *http.Client, challenge challenge, repository string) (
 		address += "?" + values.Encode()
 	}
 
-	response, err := client.Get(address)
+	response, err := target.client.Get(address)
 	if err != nil {
 		return "", err
 	}
@@ -304,7 +312,7 @@ func authenticate(client *http.Client, challenge challenge, repository string) (
 	return "", fmt.Errorf("registry authentication returned no token")
 }
 
-func configuration(client *http.Client, target registry, body []byte, token string) (descriptor, error) {
+func (target registry) configuration(body []byte) (descriptor, error) {
 	var document document
 	if err := json.Unmarshal(body, &document); err != nil {
 		return descriptor{}, err
@@ -315,11 +323,11 @@ func configuration(client *http.Client, target registry, body []byte, token stri
 		if err != nil {
 			return descriptor{}, err
 		}
-		body, err = request(client, target.manifest(selected.Digest), target.repository, accept, token)
+		reply, err := target.fetch(target.manifest(selected.Digest), accept)
 		if err != nil {
 			return descriptor{}, err
 		}
-		if err := json.Unmarshal(body, &document); err != nil {
+		if err := json.Unmarshal(reply.body, &document); err != nil {
 			return descriptor{}, err
 		}
 	}
@@ -377,7 +385,15 @@ func parse(header string) challenge {
 		if !ok {
 			continue
 		}
-		result[strings.TrimSpace(key)] = strings.Trim(strings.TrimSpace(value), `"`)
+		value = strings.Trim(strings.TrimSpace(value), `"`)
+		switch strings.TrimSpace(key) {
+		case "realm":
+			result.realm = value
+		case "service":
+			result.service = value
+		case "scope":
+			result.scope = value
+		}
 	}
 	return result
 }

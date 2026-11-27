@@ -21,8 +21,8 @@ type Health struct {
 	Runtime, Endpoint, Status string
 }
 
-// Info checks the configured manager and preserves its endpoint on failure.
-func Info(endpoint string) (Health, error) {
+// Probe checks the configured manager and preserves its endpoint on failure.
+func Probe(endpoint string) (Health, error) {
 	result := Health{Runtime: "docker", Endpoint: endpoint, Status: "unavailable"}
 	if result.Endpoint == "" {
 		result.Endpoint = backend.DefaultDockerHost
@@ -35,11 +35,11 @@ func Info(endpoint string) (Health, error) {
 	result.Endpoint = client.DaemonHost()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	info, err := client.Info(ctx)
+	status, err := client.Info(ctx)
 	if err != nil {
 		return result, err
 	}
-	if info.Swarm.LocalNodeState != swarm.LocalNodeStateActive || !info.Swarm.ControlAvailable {
+	if status.Swarm.LocalNodeState != swarm.LocalNodeStateActive || !status.Swarm.ControlAvailable {
 		result.Status = "not ready"
 		return result, errors.New("the Docker API is reachable but this node is not an active Swarm manager")
 	}

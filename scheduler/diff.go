@@ -94,78 +94,105 @@ func details(desired []byte, actual []byte) []Detail {
 	if blockErr != nil || vectorErr != nil {
 		return []Detail{{Field: "spec", Block: string(desired), Vector: string(actual)}}
 	}
-	return values("", normalize(blockSpec), normalize(vectorSpec))
+	return values("", blockSpec, vectorSpec)
 }
 
-func decode(payload []byte) (map[string]any, error) {
-	var decoded map[string]any
-	if err := json.Unmarshal(payload, &decoded); err != nil {
-		return nil, err
+type value struct {
+	object map[string]value
+	array  []value
+	raw    json.RawMessage
+}
+
+func decode(payload []byte) (value, error) {
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &object); err != nil {
+		return value{}, err
 	}
-	return decoded, nil
+	return fields(object), nil
 }
 
-func normalize(value any) any {
-	switch typed := value.(type) {
-	case map[string]any:
-		result := map[string]any{}
-		for key, value := range typed {
-			result[key] = normalize(value)
-		}
-		return result
-	case []any:
-		if keyed, ok := keyed(typed); ok {
-			return keyed
-		}
-		result := make([]any, 0, len(typed))
-		for _, value := range typed {
-			result = append(result, normalize(value))
-		}
-		return result
-	default:
-		return value
+func fields(object map[string]json.RawMessage) value {
+	result := make(map[string]value, len(object))
+	for key, payload := range object {
+		result[key] = normalize(payload)
 	}
+	return value{object: result}
 }
 
-func keyed(values []any) (map[string]any, bool) {
-	result := map[string]any{}
-	for _, value := range values {
-		object, ok := value.(map[string]any)
-		if !ok {
+// Raw values come from a successful JSON decode; only their shape varies here.
+func normalize(payload json.RawMessage) value {
+	payload = bytes.TrimSpace(payload)
+	if len(payload) == 0 || bytes.Equal(payload, []byte("null")) {
+		return value{}
+	}
+	switch payload[0] {
+	case '{':
+		var object map[string]json.RawMessage
+		_ = json.Unmarshal(payload, &object)
+		return fields(object)
+	case '[':
+		var array []json.RawMessage
+		_ = json.Unmarshal(payload, &array)
+		if object, ok := keyed(array); ok {
+			return value{object: object}
+		}
+		result := make([]value, 0, len(array))
+		for _, entry := range array {
+			result = append(result, normalize(entry))
+		}
+		return value{array: result}
+	case '"':
+		var decoded string
+		_ = json.Unmarshal(payload, &decoded)
+		payload, _ = json.Marshal(decoded)
+	}
+	return value{raw: payload}
+}
+
+func keyed(array []json.RawMessage) (map[string]value, bool) {
+	result := make(map[string]value, len(array))
+	for _, entry := range array {
+		var object map[string]json.RawMessage
+		if err := json.Unmarshal(entry, &object); err != nil {
 			return nil, false
 		}
-		key := key(object)
+		key := identity(object)
 		if key == "" {
 			return nil, false
 		}
-		result[key] = normalize(object)
+		result[key] = fields(object)
 	}
 	return result, true
 }
 
-func key(object map[string]any) string {
-	if key, ok := object["key"].(string); ok && key != "" {
-		return key
-	}
-	if target, ok := object["target"].(string); ok && target != "" {
-		return target
+func identity(object map[string]json.RawMessage) string {
+	for _, field := range []string{"key", "target"} {
+		var key string
+		if json.Unmarshal(object[field], &key) == nil && key != "" {
+			return key
+		}
 	}
 	return ""
 }
 
-func values(path string, desired any, actual any) []Detail {
-	if equal(desired, actual) {
-		return nil
+func (current value) MarshalJSON() ([]byte, error) {
+	switch {
+	case current.object != nil:
+		return json.Marshal(current.object)
+	case current.array != nil:
+		return json.Marshal(current.array)
+	default:
+		return current.raw.MarshalJSON()
 	}
+}
 
-	desiredMap, desiredOK := desired.(map[string]any)
-	actualMap, actualOK := actual.(map[string]any)
-	if desiredOK && actualOK {
+func values(path string, desired value, actual value) []Detail {
+	if desired.object != nil && actual.object != nil {
 		keys := map[string]bool{}
-		for key := range desiredMap {
+		for key := range desired.object {
 			keys[key] = true
 		}
-		for key := range actualMap {
+		for key := range actual.object {
 			keys[key] = true
 		}
 		var ordered []string
@@ -175,33 +202,30 @@ func values(path string, desired any, actual any) []Detail {
 		sort.Strings(ordered)
 		var result []Detail
 		for _, key := range ordered {
-			result = append(result, values(join(path, key), desiredMap[key], actualMap[key])...)
+			result = append(result, values(join(path, key), desired.object[key], actual.object[key])...)
 		}
 		return result
 	}
 
-	desiredList, desiredOK := desired.([]any)
-	actualList, actualOK := actual.([]any)
-	if desiredOK && actualOK {
-		limit := len(desiredList)
-		if len(actualList) > limit {
-			limit = len(actualList)
-		}
+	if desired.array != nil && actual.array != nil {
 		var result []Detail
-		for index := 0; index < limit; index++ {
-			var left any
-			var right any
-			if index < len(desiredList) {
-				left = desiredList[index]
+		for index := 0; index < max(len(desired.array), len(actual.array)); index++ {
+			var left, right value
+			if index < len(desired.array) {
+				left = desired.array[index]
 			}
-			if index < len(actualList) {
-				right = actualList[index]
+			if index < len(actual.array) {
+				right = actual.array[index]
 			}
 			result = append(result, values(fmt.Sprintf("%s[%d]", path, index), left, right)...)
 		}
 		return result
 	}
 
+	if desired.object == nil && actual.object == nil && desired.array == nil && actual.array == nil &&
+		bytes.Equal(desired.raw, actual.raw) {
+		return nil
+	}
 	return []Detail{{Field: path, Block: scalar(desired), Vector: scalar(actual)}}
 }
 
@@ -212,33 +236,17 @@ func join(prefix string, field string) string {
 	return prefix + "." + field
 }
 
-func equal(left any, right any) bool {
-	leftJSON, leftErr := json.Marshal(left)
-	rightJSON, rightErr := json.Marshal(right)
-	return leftErr == nil && rightErr == nil && bytes.Equal(leftJSON, rightJSON)
-}
-
-func scalar(value any) string {
-	if value == nil {
-		return ""
-	}
-	switch typed := value.(type) {
-	case string:
-		return typed
-	case float64:
-		if typed == float64(int64(typed)) {
-			return fmt.Sprintf("%d", int64(typed))
-		}
-		return fmt.Sprintf("%v", typed)
-	case bool:
-		return fmt.Sprintf("%t", typed)
-	default:
-		payload, err := json.Marshal(typed)
-		if err != nil {
-			return fmt.Sprint(typed)
-		}
+func scalar(current value) string {
+	if current.object != nil || current.array != nil {
+		payload, _ := json.Marshal(current)
 		return string(payload)
 	}
+	if len(current.raw) > 0 && current.raw[0] == '"' {
+		var decoded string
+		_ = json.Unmarshal(current.raw, &decoded)
+		return decoded
+	}
+	return string(current.raw)
 }
 
 func canonical(spec swarm.ServiceSpec) []byte {

@@ -89,10 +89,10 @@ func (current Scheduler) Close() error {
 }
 
 type request struct {
-	name    string
-	address string
-	domain  string
-	manager string
+	name     string
+	address  string
+	domain   string
+	endpoint string
 }
 
 type placement struct {
@@ -125,9 +125,9 @@ func Domain(value string) Option {
 	return func(current *request) { current.domain = strings.TrimSpace(value) }
 }
 
-// Manager records the manager endpoint in Vector Map metadata.
-func Manager(value string) Option {
-	return func(current *request) { current.manager = strings.TrimSpace(value) }
+// Endpoint records the manager API endpoint in Vector Map metadata.
+func Endpoint(value string) Option {
+	return func(current *request) { current.endpoint = strings.TrimSpace(value) }
 }
 
 // Stage creates a Vector Map without starting its vectors.
@@ -143,14 +143,16 @@ func (current Scheduler) Stage(source hub.Stack, options ...Option) (Map, error)
 	if err != nil {
 		return Map{}, err
 	}
-	mapping, err := vector.Stage(current.context, current.manager, projected, vector.Deployment{
+	mapping, err := (vector.Deployment{
+		Context: current.context,
+		Client:  current.manager,
 		Control: source.Name,
 		Name:    settings.name,
 		Address: settings.address,
 		DNS:     settings.domain,
 		Runtime: "docker",
-		Host:    settings.manager,
-	})
+		Host:    settings.endpoint,
+	}).Stage(projected)
 	if err != nil {
 		return Map{}, err
 	}
@@ -244,7 +246,7 @@ func (current Scheduler) Deploy(mapping Map, options ...Placement) error {
 	for _, option := range options {
 		option(&settings)
 	}
-	return vector.Deploy(current.context, current.manager, mapping.docker, settings.node)
+	return mapping.docker.Deploy(settings.node)
 }
 
 // Maps lists Vector Maps on the connected manager.

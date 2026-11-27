@@ -48,12 +48,12 @@ func TestOptionsNormalizeValues(t *testing.T) {
 		Name(" example.local "),
 		Address(" 127.0.0.1 "),
 		Domain(" example.local. "),
-		Manager(" tcp://127.0.0.1:2375 "),
+		Endpoint(" tcp://127.0.0.1:2375 "),
 	} {
 		option(&settings)
 	}
 	if settings.name != "example.local" || settings.address != "127.0.0.1" ||
-		settings.domain != "example.local." || settings.manager != "tcp://127.0.0.1:2375" {
+		settings.domain != "example.local." || settings.endpoint != "tcp://127.0.0.1:2375" {
 		t.Fatalf("unexpected settings: %#v", settings)
 	}
 }

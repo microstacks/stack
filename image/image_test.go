@@ -48,31 +48,72 @@ func TestMetadataUsesCachedImage(t *testing.T) {
 }
 
 func TestLocate(t *testing.T) {
-	target, err := locate("mysql:latest")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if target.registry != "registry-1.docker.io" {
-		t.Fatalf("registry = %s, want registry-1.docker.io", target.registry)
-	}
-	if target.repository != "library/mysql" {
-		t.Fatalf("repository = %s, want library/mysql", target.repository)
-	}
-	if target.ref != "latest" {
-		t.Fatalf("ref = %s, want latest", target.ref)
+	digest := "sha256:" + strings.Repeat("a", 64)
+	for _, example := range []struct {
+		input, registry, repository, ref string
+	}{
+		{"mysql", "registry-1.docker.io", "library/mysql", "latest"},
+		{"mysql:8.4", "registry-1.docker.io", "library/mysql", "8.4"},
+		{"localhost:5000/acme/mysql:v1", "localhost:5000", "acme/mysql", "v1"},
+		{"mysql@" + digest, "registry-1.docker.io", "library/mysql", digest},
+		{"mysql:8.4@" + digest, "registry-1.docker.io", "library/mysql", digest},
+	} {
+		target, err := locate(example.input)
+		if err != nil {
+			t.Fatalf("locate %s: %v", example.input, err)
+		}
+		if target.registry != example.registry || target.repository != example.repository || target.ref != example.ref {
+			t.Errorf("locate %s = %s, %s, %s", example.input, target.registry, target.repository, target.ref)
+		}
 	}
 }
 
 func TestParse(t *testing.T) {
-	challenge := parse(`Bearer realm="https://auth.docker.io/token",service="registry.docker.io",scope="repository:library/mysql:pull"`)
-	if challenge["realm"] != "https://auth.docker.io/token" {
-		t.Fatalf("realm = %s", challenge["realm"])
+	found := parse(`Bearer realm="https://auth.docker.io/token",service="registry.docker.io",scope="repository:library/mysql:pull"`)
+	want := challenge{realm: "https://auth.docker.io/token", service: "registry.docker.io", scope: "repository:library/mysql:pull"}
+	if found != want {
+		t.Fatalf("challenge = %+v, want %+v", found, want)
 	}
-	if challenge["service"] != "registry.docker.io" {
-		t.Fatalf("service = %s", challenge["service"])
+}
+
+func TestLoadAuthenticatesRegistry(t *testing.T) {
+	t.Setenv("DOCKER_DEFAULT_PLATFORM", "linux/arm64")
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/token" {
+			if request.URL.Query().Get("service") != "fixture" || request.URL.Query().Get("scope") != "repository:library/mysql:pull" {
+				t.Errorf("unexpected token query: %s", request.URL.RawQuery)
+			}
+			fmt.Fprint(writer, `{"access_token":"fixture-token"}`)
+			return
+		}
+		if request.Header.Get("Authorization") != "Bearer fixture-token" {
+			writer.Header().Set("WWW-Authenticate", `Bearer realm="https://`+request.Host+`/token",service="fixture"`)
+			writer.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch request.URL.Path {
+		case "/v2/library/mysql/manifests/8.4":
+			if request.Header.Get("Accept") != accept {
+				t.Error("manifest request did not advertise supported media types")
+			}
+			fmt.Fprint(writer, `{"manifests":[{"digest":"sha256:amd","platform":{"architecture":"amd64","os":"linux"}},{"digest":"sha256:arm","platform":{"architecture":"arm64","os":"linux"}}]}`)
+		case "/v2/library/mysql/manifests/sha256:arm":
+			fmt.Fprint(writer, `{"config":{"digest":"sha256:config"}}`)
+		case "/v2/library/mysql/blobs/sha256:config":
+			fmt.Fprint(writer, `{"config":{"Cmd":["mysqld"]}}`)
+		default:
+			t.Errorf("unexpected registry request: %s", request.URL.Path)
+			http.NotFound(writer, request)
+		}
+	}))
+	t.Cleanup(server.Close)
+	target := registry{client: server.Client(), registry: strings.TrimPrefix(server.URL, "https://"), repository: "library/mysql", ref: "8.4"}
+	config, err := target.load()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if challenge["scope"] != "repository:library/mysql:pull" {
-		t.Fatalf("scope = %s", challenge["scope"])
+	if len(config.Cmd) != 1 || config.Cmd[0] != "mysqld" {
+		t.Fatalf("unexpected config: %+v", config)
 	}
 }
 
