@@ -1,4 +1,4 @@
-<!-- Copyright 2026 Infranet, PBC; Author: Ashish Thakwani
+<!-- Copyright 2026 Infranet Technologies, PBC; Author: Ashish Thakwani
 SPDX-License-Identifier: BUSL-1.1
 Change Date: Four years after first public distribution of this version under BUSL-1.1.
 Change License: MPL-2.0 (see LICENSE). -->
@@ -147,7 +147,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for release requirements and
 
 ## License
 
-Copyright 2026 Infranet, PBC. Authored by Ashish Thakwani.
+Copyright 2026 Infranet Technologies, PBC. Authored by Ashish Thakwani.
 
 Stack is source-available under the [Business Source License 1.1](LICENSE).
 It may be used for development and evaluation; production use requires a
