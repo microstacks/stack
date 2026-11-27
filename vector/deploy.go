@@ -17,7 +17,7 @@ import (
 	dockerclient "github.com/docker/docker/client"
 )
 
-// Deployment describes one Vector Map scheduled from one filesystem Block Stack.
+// Deployment describes one Vector Map staged from one filesystem Block Stack.
 type Deployment struct {
 	Control string
 	Name    string
@@ -36,8 +36,8 @@ type Stack struct {
 // Catalog provides projected Block Stacks to operations such as upgrade.
 type Catalog map[string]Stack
 
-// Schedule creates a staged Vector Map from a projected Block Stack.
-func Schedule(ctx context.Context, client *dockerclient.Client, source Stack, current Deployment) (Map, error) {
+// Stage creates a Vector Map from a projected Block Stack without starting it.
+func Stage(ctx context.Context, client *dockerclient.Client, source Stack, current Deployment) (Map, error) {
 	if len(source.Blocks) == 0 {
 		return Map{}, fmt.Errorf("block stack %s has no blocks", current.Control)
 	}

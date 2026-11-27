@@ -117,16 +117,7 @@ func Slot(index int) Option {
 }
 
 func Client(url string) (*dockerclient.Client, error) {
-	if url == "" || url == "localhost" {
-		return dockerclient.NewClientWithOpts(
-			dockerclient.FromEnv,
-			dockerclient.WithAPIVersionNegotiation(),
-		)
-	}
-	return dockerclient.NewClientWithOpts(
-		dockerclient.WithHost(url),
-		dockerclient.WithAPIVersionNegotiation(),
-	)
+	return docker.Client(url)
 }
 
 func List(ctx context.Context, client *dockerclient.Client, controls ...string) (Maps, error) {
@@ -412,8 +403,12 @@ func services(ctx context.Context, client *dockerclient.Client, mapName string) 
 			continue
 		}
 		index, _ := strconv.Atoi(current.Spec.Labels[IndexLabel])
+		state := New()
+		if !linked(current.Spec.Labels) {
+			state = observe(ctx, client, current)
+		}
 		result = append(result, Instance{
-			Vector:  observe(ctx, client, current),
+			Vector:  state,
 			Service: current,
 			Map:     current.Spec.Labels[MapLabel],
 			Control: current.Spec.Labels[ControlLabel],

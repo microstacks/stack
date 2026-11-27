@@ -86,7 +86,7 @@ func main() {
 }
 ```
 
-Deploy the committed definition with the runtime API:
+Deploy the committed definition with the scheduler API:
 
 ```go
 stacks, err := hub.Read(".", "wordpress")
@@ -94,21 +94,21 @@ if err != nil {
 	log.Fatal(err)
 }
 
-docker, err := runtime.Connect("")
+engine, err := scheduler.Connect("")
 if err != nil {
 	log.Fatal(err)
 }
-defer docker.Close()
+defer engine.Close()
 
-mapping, err := docker.Schedule(
+mapping, err := engine.Stage(
 	stacks["wordpress"],
-	runtime.Name("wordpress.microstacks.local"),
-	runtime.Domain("wordpress.microstacks.local"),
+	scheduler.Name("wordpress.microstacks.local"),
+	scheduler.Domain("wordpress.microstacks.local"),
 )
 if err != nil {
 	log.Fatal(err)
 }
-if err := docker.Deploy(mapping); err != nil {
+if err := engine.Deploy(mapping); err != nil {
 	log.Fatal(err)
 }
 ```
@@ -117,18 +117,18 @@ Select a Swarm node by ID, hostname, or node IP when the whole map should run
 there:
 
 ```go
-if err := docker.Deploy(mapping, runtime.Node("worker-1")); err != nil {
+if err := engine.Deploy(mapping, scheduler.Node("worker-1")); err != nil {
 	log.Fatal(err)
 }
 ```
 
-The CLI can place individual vectors on different nodes after scheduling the
+The CLI can place individual vectors on different nodes after staging the
 map. Worker Docker API endpoints are read from the
 `com.microstacks.runtime.docker.endpoint` Swarm node label. Microstacks uses
 that endpoint to pull images and prepare the selected node before updating
 the Swarm service placement constraint.
 
-Add `github.com/microstacks/stack/runtime` to the imports in the complete
+Add `github.com/microstacks/stack/scheduler` to the imports in the complete
 program. The sibling alpha CLI checkout maps this public module path locally:
 
 ```text

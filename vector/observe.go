@@ -33,8 +33,9 @@ func observe(ctx context.Context, client *dockerclient.Client, service swarmtype
 	filter.Add("service", service.ID)
 	tasks, err := client.TaskList(ctx, types.TaskListOptions{Filters: filter})
 	if err != nil {
-		properties = append(properties, Fault(err.Error()))
-		return build(properties...)
+		current := build(append(properties, Fault(err.Error()))...)
+		current.snapshot().failure = err
+		return current
 	}
 	sort.SliceStable(tasks, func(left, right int) bool {
 		return tasks[left].Status.Timestamp.After(tasks[right].Status.Timestamp)

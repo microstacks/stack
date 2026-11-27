@@ -4,7 +4,7 @@
 // Change Date: Four years after first public distribution of this version under BUSL-1.1.
 // Change License: MPL-2.0 (see LICENSE).
 
-package runtime
+package scheduler
 
 import (
 	"strings"
@@ -14,29 +14,29 @@ import (
 	"github.com/microstacks/stack/vector"
 )
 
-func TestScheduleRequiresBlockStack(t *testing.T) {
-	_, err := (Runtime{}).Schedule(hub.Stack{})
+func TestStageRequiresBlockStack(t *testing.T) {
+	_, err := (Scheduler{}).Stage(hub.Stack{})
 	if err == nil || !strings.Contains(err.Error(), "Block Stack is required") {
-		t.Fatalf("Schedule error = %v", err)
+		t.Fatalf("Stage error = %v", err)
 	}
 }
 
 func TestScaleRequiresBlockStack(t *testing.T) {
-	err := (Runtime{}).Scale("example.local/redis")
+	err := (Scheduler{}).Scale("example.local/redis")
 	if err == nil || !strings.Contains(err.Error(), "Block Stack is required") {
 		t.Fatalf("Scale error = %v", err)
 	}
 }
 
 func TestProjectRequiresBlockStack(t *testing.T) {
-	_, err := (Runtime{}).Project(vector.Map{})
+	_, err := (Scheduler{}).Project(vector.Map{})
 	if err == nil || !strings.Contains(err.Error(), "Block Stack is required") {
 		t.Fatalf("Project error = %v", err)
 	}
 }
 
 func TestUpgradeRequiresBlockStack(t *testing.T) {
-	err := (Runtime{}).Upgrade("example.local/1")
+	err := (Scheduler{}).Upgrade("example.local/1")
 	if err == nil || !strings.Contains(err.Error(), "Block Stack is required") {
 		t.Fatalf("Upgrade error = %v", err)
 	}

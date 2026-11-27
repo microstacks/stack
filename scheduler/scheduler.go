@@ -4,8 +4,8 @@
 // Change Date: Four years after first public distribution of this version under BUSL-1.1.
 // Change License: MPL-2.0 (see LICENSE).
 
-// Package runtime projects filesystem Block Stacks into Docker Swarm.
-package runtime
+// Package scheduler stages and deploys filesystem Block Stacks on Docker Swarm.
+package scheduler
 
 import (
 	"context"
@@ -19,14 +19,14 @@ import (
 	"github.com/microstacks/stack/vector"
 )
 
-// Runtime owns the Docker clients used to schedule and start Vector Maps.
-type Runtime struct {
+// Scheduler owns the Docker clients used to stage and start Vector Maps.
+type Scheduler struct {
 	context   context.Context
 	manager   *dockerclient.Client
 	projector stackdocker.Docker
 }
 
-// Map is a scheduled Vector Map. Deploy starts its staged vectors.
+// Map is a staged Vector Map. Deploy starts its vectors.
 type Map struct {
 	Name    string
 	Control string
@@ -55,29 +55,29 @@ func Context(ctx context.Context) Connection {
 
 // Connect opens a Docker Swarm manager. An empty endpoint uses DOCKER_HOST or
 // the platform default Docker socket.
-func Connect(endpoint string, options ...Connection) (Runtime, error) {
+func Connect(endpoint string, options ...Connection) (Scheduler, error) {
 	settings := connection{context: context.Background()}
 	for _, option := range options {
 		option(&settings)
 	}
 	manager, err := vector.Client(endpoint)
 	if err != nil {
-		return Runtime{}, err
+		return Scheduler{}, err
 	}
 	if _, err := manager.Ping(settings.context); err != nil {
 		manager.Close()
-		return Runtime{}, fmt.Errorf("connect to Docker: %w", err)
+		return Scheduler{}, fmt.Errorf("connect to Docker: %w", err)
 	}
 	projector, err := stackdocker.Connect(endpoint)
 	if err != nil {
 		manager.Close()
-		return Runtime{}, err
+		return Scheduler{}, err
 	}
-	return Runtime{context: settings.context, manager: manager, projector: projector}, nil
+	return Scheduler{context: settings.context, manager: manager, projector: projector}, nil
 }
 
 // Close releases the Docker API clients.
-func (current Runtime) Close() error {
+func (current Scheduler) Close() error {
 	var failure error
 	if current.manager != nil {
 		failure = current.manager.Close()
@@ -107,7 +107,7 @@ func Node(value string) Placement {
 	return func(current *placement) { current.node = strings.TrimSpace(value) }
 }
 
-// Option configures Vector Map scheduling.
+// Option configures Vector Map staging.
 type Option func(*request)
 
 // Name sets the Vector Map name.
@@ -130,8 +130,8 @@ func Manager(value string) Option {
 	return func(current *request) { current.manager = strings.TrimSpace(value) }
 }
 
-// Schedule creates a staged Vector Map from one Block Stack.
-func (current Runtime) Schedule(source hub.Stack, options ...Option) (Map, error) {
+// Stage creates a Vector Map without starting its vectors.
+func (current Scheduler) Stage(source hub.Stack, options ...Option) (Map, error) {
 	if strings.TrimSpace(source.Name) == "" {
 		return Map{}, fmt.Errorf("Block Stack is required")
 	}
@@ -143,7 +143,7 @@ func (current Runtime) Schedule(source hub.Stack, options ...Option) (Map, error
 	if err != nil {
 		return Map{}, err
 	}
-	mapping, err := vector.Schedule(current.context, current.manager, projected, vector.Deployment{
+	mapping, err := vector.Stage(current.context, current.manager, projected, vector.Deployment{
 		Control: source.Name,
 		Name:    settings.name,
 		Address: settings.address,
@@ -166,7 +166,7 @@ func (current Runtime) Schedule(source hub.Stack, options ...Option) (Map, error
 }
 
 // Scale adds one staged vector at a path using its filesystem Block Stack.
-func (current Runtime) Scale(target string, sources ...hub.Stack) error {
+func (current Scheduler) Scale(target string, sources ...hub.Stack) error {
 	if len(sources) != 1 || strings.TrimSpace(sources[0].Name) == "" {
 		return fmt.Errorf("Block Stack is required")
 	}
@@ -178,7 +178,7 @@ func (current Runtime) Scale(target string, sources ...hub.Stack) error {
 }
 
 // Project compares one Vector Map with its filesystem Block Stack.
-func (current Runtime) Project(mapping vector.Map, sources ...hub.Stack) ([]vector.Projection, error) {
+func (current Scheduler) Project(mapping vector.Map, sources ...hub.Stack) ([]vector.Projection, error) {
 	if len(sources) != 1 || strings.TrimSpace(sources[0].Name) == "" {
 		return nil, fmt.Errorf("Block Stack is required")
 	}
@@ -195,7 +195,7 @@ func (current Runtime) Project(mapping vector.Map, sources ...hub.Stack) ([]vect
 }
 
 // Upgrade reconciles one vector target with its filesystem Block Stack.
-func (current Runtime) Upgrade(target string, sources ...hub.Stack) error {
+func (current Scheduler) Upgrade(target string, sources ...hub.Stack) error {
 	if len(sources) != 1 || strings.TrimSpace(sources[0].Name) == "" {
 		return fmt.Errorf("Block Stack is required")
 	}
@@ -207,7 +207,7 @@ func (current Runtime) Upgrade(target string, sources ...hub.Stack) error {
 	return vector.Upgrade(current.context, current.manager, &catalog, target)
 }
 
-func (current Runtime) project(source hub.Stack) (vector.Stack, error) {
+func (current Scheduler) project(source hub.Stack) (vector.Stack, error) {
 	projected := vector.Stack{Location: source.Location}
 	for _, instance := range source.Blocks {
 		spec, err := current.projector.Spec(instance)
@@ -221,8 +221,25 @@ func (current Runtime) project(source hub.Stack) (vector.Stack, error) {
 	return projected, nil
 }
 
+// Snap places and starts the selected vectors.
+func Snap(target Selection, options ...Placement) error {
+	settings := placement{}
+	for _, option := range options {
+		option(&settings)
+	}
+	manager, err := vector.Client(target.Endpoint)
+	if err != nil {
+		return err
+	}
+	defer manager.Close()
+	return (vector.Placement{
+		Context: context.Background(), Manager: manager, Address: target.Address,
+		Node: settings.node, Recursive: target.Recursive,
+	}).Snap()
+}
+
 // Deploy starts every staged vector on one Docker Swarm node.
-func (current Runtime) Deploy(mapping Map, options ...Placement) error {
+func (current Scheduler) Deploy(mapping Map, options ...Placement) error {
 	settings := placement{}
 	for _, option := range options {
 		option(&settings)
@@ -230,7 +247,7 @@ func (current Runtime) Deploy(mapping Map, options ...Placement) error {
 	return vector.Deploy(current.context, current.manager, mapping.docker, settings.node)
 }
 
-// Maps lists Vector Maps scheduled on this runtime.
-func (current Runtime) Maps() (vector.Maps, error) {
+// Maps lists Vector Maps on the connected manager.
+func (current Scheduler) Maps() (vector.Maps, error) {
 	return vector.List(current.context, current.manager)
 }

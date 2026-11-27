@@ -17,15 +17,20 @@ import (
 	"github.com/microstacks/stack/block"
 )
 
-// Connect opens the Docker Swarm manager used by a Microstacks runtime.
-func Connect(endpoint string) (Docker, error) {
+// Client configures a Docker client without checking connectivity.
+func Client(endpoint string) (*engine.Client, error) {
 	options := []engine.Opt{engine.WithAPIVersionNegotiation()}
 	if endpoint == "" || endpoint == "localhost" {
 		options = append(options, engine.FromEnv)
 	} else {
 		options = append(options, engine.WithHost(endpoint))
 	}
-	client, err := engine.NewClientWithOpts(options...)
+	return engine.NewClientWithOpts(options...)
+}
+
+// Connect opens the Docker Swarm manager used by a Microstacks runtime.
+func Connect(endpoint string) (Docker, error) {
+	client, err := Client(endpoint)
 	if err != nil {
 		return Docker{}, fmt.Errorf("connect to Docker: %w", err)
 	}

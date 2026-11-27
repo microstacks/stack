@@ -20,4 +20,10 @@ type instance struct {
 	Error   string            `json:"Error"`
 	Logs    []Log             `json:"Logs"`
 	logger  Logger            `json:"-"`
+	failure error
+}
+
+// Failure reports an error fetching task state, not a fault reported by the task.
+func (current instance) Failure() error {
+	return current.failure
 }
