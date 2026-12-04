@@ -42,6 +42,8 @@ address.
 
 ## Go API
 
+Building from source requires Go 1.26 or newer.
+
 ```go
 package main
 
