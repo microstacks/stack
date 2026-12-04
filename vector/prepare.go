@@ -24,7 +24,20 @@ import (
 const (
 	defaultOverlayImage = "microstacks/overlay:0.1.0-alpha.2"
 	hostOverlayName     = "microstacks-host-overlay"
+	dnsBind             = "MICROSTACKS_DNS_BIND_ADDRESS"
 )
+
+// Prepare starts the runtime support on a native manager.
+func (current Placement) Prepare() error {
+	client := current.Manager
+	if client.DaemonHost() != dockerclient.DefaultDockerHost || !strings.HasPrefix(client.DaemonHost(), "unix://") {
+		return fmt.Errorf("native setup requires the local Docker socket")
+	}
+	if _, err := local(current.Context, client); err != nil {
+		return err
+	}
+	return prepare(current.Context, client, client.DaemonHost())
+}
 
 func prepare(ctx context.Context, client *dockerclient.Client, manager string) error {
 	manager = strings.TrimSpace(manager)
@@ -112,10 +125,19 @@ func directories(ctx context.Context, client *dockerclient.Client, image string)
 }
 
 func agent(ctx context.Context, client *dockerclient.Client, image, manager string) error {
+	address := ""
+	if client.DaemonHost() == "unix://"+docker.SOCKET {
+		address = "127.0.6.53"
+		manager = client.DaemonHost()
+	}
 	if current, err := client.ContainerInspect(ctx, hostOverlayName); err == nil {
 		if current.State != nil && current.State.Running && current.Config != nil && current.Config.Image == image &&
-			environment(current.Config.Env, "MICROSTACKS_SWARM_ENDPOINT") == manager {
+			environment(current.Config.Env, "MICROSTACKS_SWARM_ENDPOINT") == manager &&
+			environment(current.Config.Env, dnsBind) == address {
 			return nil
+		}
+		if current.Config == nil || current.Config.Labels["com.microstacks.managed"] != "true" {
+			return fmt.Errorf("container %s is not managed by Microstacks", hostOverlayName)
 		}
 		if err := client.ContainerRemove(ctx, current.ID, container.RemoveOptions{Force: true}); err != nil {
 			return fmt.Errorf("replace Overlay host agent: %w", err)
@@ -130,6 +152,9 @@ func agent(ctx context.Context, client *dockerclient.Client, image, manager stri
 		Labels: map[string]string{
 			"com.microstacks.managed": "true",
 		},
+	}
+	if address != "" {
+		config.Env = append(config.Env, dnsBind+"="+address)
 	}
 	host := &container.HostConfig{
 		Privileged:   true,

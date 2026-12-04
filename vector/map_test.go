@@ -105,6 +105,13 @@ func TestVectorSpecStagesIndependentService(t *testing.T) {
 	if spec.TaskTemplate.ContainerSpec.DNSConfig != nil {
 		t.Fatalf("DNSConfig = %#v, want nil", spec.TaskTemplate.ContainerSpec.DNSConfig)
 	}
+
+	source.Spec.TaskTemplate.ContainerSpec.Env = append(source.Spec.TaskTemplate.ContainerSpec.Env,
+		"MICROSTACKS_SWARM_ENDPOINT=unix:///var/run/docker.sock")
+	native := mapping.Spec(source, Slot(2)).TaskTemplate.ContainerSpec
+	if got := envValue(native, "DNS"); got != mapping.resolver {
+		t.Fatalf("native DNS = %q, want router %s", got, mapping.resolver)
+	}
 }
 
 func TestVectorSpecUsesMappedDNSNameForRouter(t *testing.T) {

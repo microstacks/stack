@@ -46,3 +46,15 @@ func Probe(endpoint string) (Health, error) {
 	result.Status = "healthy"
 	return result, nil
 }
+
+// Prepare starts the runtime support on an existing native Docker manager.
+func Prepare(endpoint string) error {
+	client, err := vector.Client(endpoint)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	return (vector.Placement{Context: ctx, Manager: client}).Prepare()
+}

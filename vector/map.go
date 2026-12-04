@@ -496,7 +496,8 @@ func (mapping Map) Spec(source swarmtypes.Service, options ...Option) swarmtypes
 			container.Env = removeEnv(container.Env, "INSTANCE")
 		} else {
 			resolver := mapping.resolver
-			if resolver != "" && !router {
+			// On native single-node installs only the router mounts Docker's socket.
+			if resolver != "" && !router && envValue(container, docker.SWARM) != "unix://"+docker.SOCKET {
 				resolver = loopback(1)
 			}
 			address := VectorAddress(mapping.Name, normalizePath(source.Spec.Labels[block.PATH]), source.Spec.Labels[block.TYPE], config.index)

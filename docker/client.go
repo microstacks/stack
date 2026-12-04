@@ -83,6 +83,9 @@ func (client Docker) manager() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("inspect Docker manager: %w", err)
 	}
+	if host := client.backend.DaemonHost(); info.Swarm.Nodes == 1 && host == "unix://"+SOCKET {
+		return "unix://" + SOCKET, nil
+	}
 	address := strings.TrimSpace(info.Swarm.NodeAddr)
 	if address == "" {
 		return "", fmt.Errorf("Docker Swarm has no manager address")
