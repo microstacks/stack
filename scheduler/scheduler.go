@@ -95,6 +95,13 @@ type request struct {
 	endpoint string
 }
 
+func (settings request) identity() string {
+	if settings.name != "" {
+		return settings.name
+	}
+	return settings.domain
+}
+
 type placement struct {
 	node string
 }
@@ -110,7 +117,7 @@ func Node(value string) Placement {
 // Option configures Vector Map staging.
 type Option func(*request)
 
-// Name sets the Vector Map name.
+// Name overrides the default Vector Map name.
 func Name(value string) Option {
 	return func(current *request) { current.name = strings.TrimSpace(value) }
 }
@@ -120,7 +127,7 @@ func Address(value string) Option {
 	return func(current *request) { current.address = strings.TrimSpace(value) }
 }
 
-// Domain sets the DNS name published for the router.
+// Domain sets the DNS name published for the router and the default Vector Map name.
 func Domain(value string) Option {
 	return func(current *request) { current.domain = strings.TrimSpace(value) }
 }
@@ -147,7 +154,7 @@ func (current Scheduler) Stage(source hub.Stack, options ...Option) (Map, error)
 		Context: current.context,
 		Client:  current.manager,
 		Control: source.Name,
-		Name:    settings.name,
+		Name:    settings.identity(),
 		Address: settings.address,
 		DNS:     settings.domain,
 		Runtime: "docker",

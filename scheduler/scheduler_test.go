@@ -58,6 +58,31 @@ func TestOptionsNormalizeValues(t *testing.T) {
 	}
 }
 
+func TestStageIdentity(t *testing.T) {
+	for _, example := range []struct {
+		label   string
+		options []Option
+		name    string
+		domain  string
+	}{
+		{"generated", nil, "", ""},
+		{"domain default", []Option{Domain(" wordpress.local ")}, "wordpress.local", "wordpress.local"},
+		{"override before domain", []Option{Name("preview"), Domain("wordpress.local")}, "preview", "wordpress.local"},
+		{"override after domain", []Option{Domain("wordpress.local"), Name("preview")}, "preview", "wordpress.local"},
+		{"name without domain", []Option{Name("preview")}, "preview", ""},
+	} {
+		t.Run(example.label, func(t *testing.T) {
+			settings := request{}
+			for _, option := range example.options {
+				option(&settings)
+			}
+			if name := settings.identity(); name != example.name || settings.domain != example.domain {
+				t.Fatalf("name = %q, domain = %q; want %q, %q", name, settings.domain, example.name, example.domain)
+			}
+		})
+	}
+}
+
 func TestNodeNormalizesSelector(t *testing.T) {
 	settings := placement{}
 	Node(" worker-1 ")(&settings)

@@ -18,8 +18,12 @@ this release.
 
 ## Model
 
-A Block Stack is a filesystem definition. Its router is the enclosure of one
-root block; the root is either a component or a service.
+A Block Stack is a filesystem definition. The router is the gateway to your
+application, which is the single root block (`/`). The root can be a component or a
+service.
+
+A component can have components or services as children. A service can have
+only services as children, even when it is the root.
 
 ```text
 wordpress
@@ -28,13 +32,7 @@ wordpress
 ```
 
 Components virtualize routed transport paths. Services virtualize IP and port
-addresses. The composition rules are:
-
-```text
-Router    -> Component | Service
-Component -> Component | Service
-Service   -> Service
-```
+addresses.
 
 A Vector Map is the running projection of a Block Stack. Scaling adds another
 runtime execution, or vector, at the selected path while preserving its virtual
@@ -53,6 +51,7 @@ import (
 	"github.com/microstacks/stack/block"
 	"github.com/microstacks/stack/component"
 	"github.com/microstacks/stack/hub"
+	"github.com/microstacks/stack/scheduler"
 	"github.com/microstacks/stack/service"
 )
 
@@ -82,44 +81,37 @@ func main() {
 		log.Fatal(err)
 	}
 
-	if err := repository.Commit("wordpress"); err != nil {
+	if err := repository.Commit(wordpress.Domain()); err != nil {
+		log.Fatal(err)
+	}
+
+	docker, err := scheduler.Connect("")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer docker.Close()
+
+	mapping, err := docker.Stage(
+		repository.Stacks[wordpress.Domain()],
+		scheduler.Domain("wordpress.microstacks.local"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := docker.Deploy(mapping); err != nil {
 		log.Fatal(err)
 	}
 }
 ```
 
-Deploy the committed definition with the scheduler API:
+To run the whole map on a specific Swarm node, pass its ID, hostname, or IP
+to the final deploy call:
 
 ```go
-stacks, err := hub.Read(".", "wordpress")
-if err != nil {
-	log.Fatal(err)
-}
-
-engine, err := scheduler.Connect("")
-if err != nil {
-	log.Fatal(err)
-}
-defer engine.Close()
-
-mapping, err := engine.Stage(
-	stacks["wordpress"],
-	scheduler.Name("wordpress.microstacks.local"),
-	scheduler.Domain("wordpress.microstacks.local"),
-)
-if err != nil {
-	log.Fatal(err)
-}
-if err := engine.Deploy(mapping); err != nil {
-	log.Fatal(err)
-}
-```
-
-Select a Swarm node by ID, hostname, or node IP when the whole map should run
-there:
-
-```go
-if err := engine.Deploy(mapping, scheduler.Node("worker-1")); err != nil {
+if err := docker.Deploy(
+	mapping,
+	scheduler.Node("worker-1"),
+); err != nil {
 	log.Fatal(err)
 }
 ```
@@ -130,8 +122,7 @@ map. Worker Docker API endpoints are read from the
 that endpoint to pull images and prepare the selected node before updating
 the Swarm service placement constraint.
 
-Add `github.com/microstacks/stack/scheduler` to the imports in the complete
-program. The sibling alpha CLI checkout maps this public module path locally:
+The sibling alpha CLI checkout maps the public module path locally:
 
 ```text
 replace github.com/microstacks/stack => ../stack
