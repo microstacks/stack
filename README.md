@@ -3,7 +3,7 @@ SPDX-License-Identifier: BUSL-1.1
 Change Date: Four years after first public distribution of this version under BUSL-1.1.
 Change License: MPL-2.0 (see LICENSE). -->
 
-# Microstacks Stack
+# Microstacks
 
 Microstacks represents an application as a hierarchical stack of network
 dependencies. Each dependency receives a stable loopback endpoint derived from
@@ -13,26 +13,30 @@ addresses.
 
 This repository contains the Go API for defining Block Stacks and projecting
 them into Docker as Vector Maps. The alpha release supports placement across
-nodes in one Docker Swarm. Kubernetes and cross-cloud transports are outside
-this release.
+nodes in one Docker Swarm.
 
 ## Model
 
-A Block Stack is a filesystem definition. The router is the gateway to your
-application, which is the single root block (`/`). The root can be a component or a
-service.
-
-A component can have components or services as children. A service can have
-only services as children, even when it is the root.
+A Block Stack is a filesystem definition. This grammar describes its tree:
 
 ```text
-wordpress
-|-- /          component  wordpress:7.0.2
-`-- /mysql     service    mysql:9.7.1
+<Router>    ::= "router" "(" <Root> ")"
+<Root>      ::= <Component> | <Service>
+<Component> ::= "component" "(" <Children> ")"
+<Children>  ::= <Component> <Children> | <Service> <Children> | ""
+<Service>   ::= "service" "(" <Services> ")"
+<Services>  ::= <Service> <Services> | ""
 ```
 
-Components virtualize routed transport paths. Services virtualize IP and port
-addresses.
+Parentheses group child blocks; `""` denotes an empty child list.
+
+- **Router:** The gateway for the stack. At deployment, it maps to an external
+  domain name or IP address.
+- **Root:** The single block at `/`. It can be a component or a service and is
+  typically where you mount your application.
+- **Component:** Virtualizes an application-layer endpoint, such as an HTTP path.
+- **Service:** Virtualizes a transport-layer endpoint, such as a TCP port at a
+  virtual IP address.
 
 A Vector Map is the running projection of a Block Stack. Scaling adds another
 runtime execution, or vector, at the selected path while preserving its virtual
@@ -98,34 +102,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := docker.Deploy(mapping); err != nil {
+	if err := docker.Deploy(
+		mapping,
+		// scheduler.Node("worker-1"), // Place the whole map by node ID, hostname, or IP.
+	); err != nil {
 		log.Fatal(err)
 	}
 }
-```
-
-To run the whole map on a specific Swarm node, pass its ID, hostname, or IP
-to the final deploy call:
-
-```go
-if err := docker.Deploy(
-	mapping,
-	scheduler.Node("worker-1"),
-); err != nil {
-	log.Fatal(err)
-}
-```
-
-The CLI can place individual vectors on different nodes after staging the
-map. Worker Docker API endpoints are read from the
-`com.microstacks.runtime.docker.endpoint` Swarm node label. Microstacks uses
-that endpoint to pull images and prepare the selected node before updating
-the Swarm service placement constraint.
-
-The sibling alpha CLI checkout maps the public module path locally:
-
-```text
-replace github.com/microstacks/stack => ../stack
 ```
 
 ## Development
