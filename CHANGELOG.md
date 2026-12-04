@@ -5,17 +5,30 @@ Change License: MPL-2.0 (see LICENSE). -->
 
 # Changelog
 
-## v0.1.0-alpha.2
-
-- Add Docker Swarm node selection for vector placement.
-- Pull workload images and prepare the selected node.
-- Start one idempotent privileged host agent per participating Swarm node.
-- Keep multi-node data traffic on the existing trusted Swarm network.
-
 ## v0.1.0-alpha.1
 
-- Define filesystem-backed Block Stacks through the public Go API.
-- Project Block Stacks into single-host Docker Vector Maps.
-- Support local vector deployment, scaling, inspection, logs, upgrade, and
-  removal.
-- Exclude Kubernetes and multi-host transport from the alpha release.
+Define your stack once and deploy it anywhere. This is the first public release
+of Microstacks.
+
+### Block Stack
+
+A Block Stack is the filesystem definition of an application. It describes a
+stack as a dependency hierarchy of router, component, and service blocks.
+
+### Vector Map
+
+A Vector Map is a deployment of a Block Stack. It lets you deploy and scale
+individual block instances, called vectors, on a single node or across
+multiple nodes.
+
+### Capabilities
+
+This alpha supports single-node and multi-node Docker Swarm deployments.
+
+- `stack map`: Create a Block Stack and define its router.
+- `stack mount`: Mount a component at an HTTP path.
+- `stack import`: Add a service dependency to the stack.
+- `stack deploy`: Deploy a Block Stack as a Vector Map, or stage it for later
+  placement.
+- `stack snap`: Place and start staged vectors on a selected node.
+- `stack scale`: Stage one additional vector at an existing vector path.
