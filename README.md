@@ -5,42 +5,124 @@ Change License: MPL-2.0 (see LICENSE). -->
 
 # Microstacks
 
-Microstacks represents an application as a hierarchical stack of network
-dependencies. Each dependency receives a stable loopback endpoint derived from
-its position in that hierarchy. Application configuration therefore describes
-relationships such as `wordpress/mysql`, rather than infrastructure-assigned
-addresses.
+Microstacks represents a distributed system as a hierarchical structure with implicit network dependencies. Each dependency is addressed through a stable virtual endpoint, independent of where it executes.
 
-This repository contains the Go API for defining Block Stacks and projecting
-them into Docker as Vector Maps. The alpha release supports placement across
-nodes in one Docker Swarm.
+This allows distributed systems to be composed independently of the infrastructure on which they are deployed.
+
+This repository provides the Go API for defining, deploying and scaling distributed systems. The alpha release supports deployment across multiple nodes within a Docker Swarm.
 
 ## Model
 
-A Block Stack is a filesystem definition. This grammar describes its tree:
+### Block
+
+A block is the fundamental unit of composition in a distributed system. It is a container with its own virtual address space, within which its dependencies are addressed independently of their network locations.
+
+Depending on its role within the hierarchy, a block can be a root, a component or a service.
+
+#### Root
+
+The root is the top-level block of a distributed system, represented by the path `/`, analogous to the root directory of a filesystem.
+
+For example, your application can be mounted at the root.
+
+A root can contain both components and services.
+
+#### Component
+
+A component is a block whose application namespace is mounted at a path within the namespace of its parent.
+
+For example, the backend API of your application can be mounted at `/api`, making its endpoints accessible through the application's namespace.
+
+Like a directory in a filesystem, a component can contain both components and services.
+
+#### Service
+
+A service is a block whose transport endpoint is mapped into the virtual address space of its parent.
+
+For example, MySQL can be imported at `/api/mysql` as a service dependency of the backend API. The API communicates with MySQL through a virtual transport endpoint such as `127.0.0.1:3306`, independently of its network location.
+
+A service is analogous to a file in a filesystem, with one exception: it can contain other services, but not components.
+
+### Block Stack
+
+A Block Stack is a declarative representation of a distributed system, consisting of a hierarchy of blocks organized like a filesystem.
+
+Through recursive composition, entire distributed systems can be constructed from independently developed software.
 
 ```text
-<Router>    ::= "router" "(" <Root> ")"
-<Root>      ::= <Component> | <Service>
-<Component> ::= "component" "(" <Children> ")"
-<Children>  ::= <Component> <Children> | <Service> <Children> | ""
-<Service>   ::= "service" "(" <Services> ")"
-<Services>  ::= <Service> <Services> | ""
+/                   Your App (root)
+└── api             Backend API (component)
+    └── mysql       MySQL (service)
 ```
 
-Parentheses group child blocks; `""` denotes an empty child list.
+Just as a filesystem hierarchy establishes how files are identified and accessed, a Block Stack establishes how its constituent blocks are identified and accessed.
 
-- **Router:** The gateway for the stack. At deployment, it maps to an external
-  domain name or IP address.
-- **Root:** The single block at `/`. It can be a component or a service and is
-  typically where you mount your application.
-- **Component:** Virtualizes an application-layer endpoint, such as an HTTP path.
-- **Service:** Virtualizes a transport-layer endpoint, such as a TCP port at a
-  virtual IP address.
+The hierarchy defines both the functional structure of the system and the logical addressing relationships between its constituent blocks.
 
-A Vector Map is the running projection of a Block Stack. Scaling adds another
-runtime execution, or vector, at the selected path while preserving its virtual
-address.
+These relationships are established independently of deployment and remain unchanged regardless of how the blocks are distributed across the underlying infrastructure.
+
+A Block Stack can therefore be stored, versioned, shared and reused as a software artifact.
+
+#### Linking Blocks
+
+Just as a filesystem allows a file or directory to be referenced through a symbolic link, a Block Stack allows a block to be referenced from multiple places within the hierarchy.
+
+Suppose your application has an additional analytics component that requires access to the same MySQL database used by the backend API. Rather than importing another instance of MySQL, the analytics component can link to the existing MySQL block.
+
+```text
+/                               Your App (root)
+├── api                         Backend API (component)
+│   └── mysql                   MySQL (service)
+└── analytics                   Analytics (component)
+    └── mysql → /api/mysql      MySQL (link)
+```
+
+Both components can access the same MySQL instance through `127.0.0.1:3306` within their respective virtual address spaces, without knowing its network location or whether it is shared with another component.
+
+Linking allows dependencies to be shared without duplicating their deployment or disturbing the structural hierarchy. Links must not introduce circular dependencies.
+
+### Router
+
+All internal communication within a Block Stack takes place through virtual addresses that are local to their respective addressing contexts. These addresses are not reachable from the external network.
+
+A router acts as a gateway between the virtual addressing environment of a Block Stack and the external world. It maps externally accessible endpoints to the virtual endpoints of the constituent blocks.
+
+For example, a router associated with the domain `example.com` can expose the application and its components through a common namespace.
+
+```text
+example.com
+├── /                   Your App
+├── /api                Backend API
+└── /analytics          Analytics
+```
+
+Internal dependencies, such as MySQL, remain accessible through their respective virtual address spaces without being exposed to the external network.
+
+The router thus provides an external identity for the distributed system while preserving the location transparency of its internal blocks.
+
+### Vector Map
+
+A Block Stack defines the structure of a distributed system but does not specify where its constituent blocks execute.
+
+When a Block Stack is deployed, its blocks are instantiated and their communication relationships are established through vectors. A vector represents the connectivity between a virtual endpoint and its underlying network location.
+
+The collection of these vectors constitutes a Vector Map.
+
+While a Block Stack defines the logical structure of a distributed system, a Vector Map represents its runtime topology.
+
+Individual blocks can be deployed or relocated across machines without changing their logical addressing relationships. A service can be scaled by introducing additional instances within its virtual address space without changing the composition of the system.
+
+The same Block Stack can therefore be deployed across different computing environments, each with its own Vector Map.
+
+## Architectural Principles
+
+- **Location Transparency:** Services are addressed independently of where they execute.
+- **Structural Composition:** Network dependencies are implicit in the block hierarchy.
+- **Portability:** Distributed systems can be represented, shared and reused as software artifacts.
+- **Deployment Independence:** The composition of a system is independent of its runtime topology.
+- **Backward Compatibility:** Existing software communicates through standard networking protocols without requiring new protocol implementations.
+
+**Containers encapsulate software. Block Stacks encapsulate distributed systems.**
 
 ## Go API
 
