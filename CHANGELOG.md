@@ -5,6 +5,10 @@ Change License: MPL-2.0 (see LICENSE). -->
 
 # Changelog
 
+## v0.1.0-alpha.2
+
+Added support for loading Block Stacks from public GitHub repositories over HTTPS.
+
 ## v0.1.0-alpha.1
 
 Define your stack once and deploy it anywhere. This is the first public release
