@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	defaultOverlayImage = "microstacks/overlay:0.1.0-alpha.2"
+	defaultOverlayImage = "microstacks/overlay:0.1.0-alpha.4"
 	hostOverlayName     = "microstacks-host-overlay"
 	dnsBind             = "MICROSTACKS_DNS_BIND_ADDRESS"
 )
