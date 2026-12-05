@@ -3,9 +3,9 @@ SPDX-License-Identifier: BUSL-1.1
 Change Date: Four years after first public distribution of this version under BUSL-1.1.
 Change License: MPL-2.0 (see LICENSE). -->
 
-# Microstacks
+# Microstacks - Stack Management System
 
-Microstacks represents a distributed system as a hierarchical structure with implicit network dependencies. Each dependency is addressed through a stable virtual endpoint, independent of where it executes.
+Microstacks represents a distributed system as a hierarchical structure with implicit network dependencies. Each dependency is addressed through a static virtual endpoint, independent of where it executes.
 
 This allows distributed systems to be composed independently of the infrastructure on which they are deployed.
 
@@ -121,8 +121,6 @@ The same Block Stack can therefore be deployed across different computing enviro
 - **Portability:** Distributed systems can be represented, shared and reused as software artifacts.
 - **Deployment Independence:** The composition of a system is independent of its runtime topology.
 - **Backward Compatibility:** Existing software communicates through standard networking protocols without requiring new protocol implementations.
-
-**Containers encapsulate software. Block Stacks encapsulate distributed systems.**
 
 ## Go API
 
