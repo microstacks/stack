@@ -94,7 +94,7 @@ type Option func(*setting)
 
 type MapOption func(*Map)
 
-// Directory records the filesystem Block Stack used by a Vector Map.
+// Directory records the Block Stack source used by a Vector Map.
 func Directory(location string) MapOption {
 	return func(current *Map) {
 		current.Location = location

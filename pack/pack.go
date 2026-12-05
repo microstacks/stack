@@ -115,12 +115,21 @@ func Read(name string) (File, error) {
 	if err != nil {
 		return File{}, err
 	}
-	var file File
-	if err := json.Unmarshal(payload, &file); err != nil {
+	file, err := Decode(payload)
+	if err != nil {
 		return File{}, fmt.Errorf("decode %s: %w", name, err)
 	}
+	return file, nil
+}
+
+// Decode parses a Block Stack manifest.
+func Decode(payload []byte) (File, error) {
+	var file File
+	if err := json.Unmarshal(payload, &file); err != nil {
+		return File{}, err
+	}
 	if file.Version != 1 {
-		return File{}, fmt.Errorf("unsupported block file version %d in %s", file.Version, name)
+		return File{}, fmt.Errorf("unsupported block file version %d", file.Version)
 	}
 	return file, nil
 }

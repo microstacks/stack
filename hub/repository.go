@@ -8,9 +8,12 @@ package hub
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -25,7 +28,7 @@ import (
 	"github.com/microstacks/stack/source"
 )
 
-// Stack is a filesystem Block Stack prepared for vector deployment.
+// Stack is a Block Stack prepared for vector deployment.
 type Stack struct {
 	Name     string
 	Location string
@@ -91,7 +94,7 @@ func (current Gateway) Stack(child block.Block, templates ...block.Template) (bl
 }
 
 // Connect opens a Block Stack repository at a filesystem path or file URL.
-// HTTPS URLs are reserved for the StackHub transport.
+// Use Resolve to read a Block Stack from GitHub.
 func Connect(address string) (*Repository, error) {
 	address = strings.TrimSpace(address)
 	if address == "" {
@@ -398,27 +401,63 @@ func (current domain) Domain() string {
 	return current.name
 }
 
-// Read prepares neutral filesystem blocks for a runtime projection. External
+// Read prepares blocks from a filesystem or GitHub source. External
 // dependencies remain declarations until their Vector Maps are bound.
 func Read(directory string, name string) (map[string]Stack, error) {
-	location, err := filepath.Abs(directory)
+	current, err := Resolve(directory, name)
 	if err != nil {
 		return nil, err
 	}
-	current, manifests, err := build(location, name)
+	return map[string]Stack{current.Name: current}, nil
+}
+
+// Resolve reads one Block Stack from a local directory or a public GitHub
+// repository. The directory or repository name is used unless overridden.
+func Resolve(address string, names ...string) (Stack, error) {
+	return definition(githubAPI, address, names...)
+}
+
+func definition(api github, address string, names ...string) (Stack, error) {
+	if len(names) > 1 {
+		return Stack{}, fmt.Errorf("expected at most one Block Stack name")
+	}
+	repository, found, err := remote(address)
 	if err != nil {
-		return nil, err
+		return Stack{}, err
+	}
+	if found {
+		name := repository.name
+		if len(names) == 1 && names[0] != "" {
+			name = names[0]
+		}
+		return api.read(repository, name)
+	}
+	location, err := filepath.Abs(address)
+	if err != nil {
+		return Stack{}, err
+	}
+	name := filepath.Base(location)
+	if len(names) == 1 && names[0] != "" {
+		name = names[0]
+	}
+	return prepare(filesystem(location), location, name)
+}
+
+func prepare(files contents, location, name string) (Stack, error) {
+	current, manifests, err := compose(files, location, name)
+	if err != nil {
+		return Stack{}, err
 	}
 	stacks := map[string]Stack{name: current}
 	if err := compile(stacks, name, manifests); err != nil {
-		return nil, err
+		return Stack{}, err
 	}
-	return stacks, nil
+	return current, nil
 }
 
-// Load projects filesystem blocks into Docker service templates.
+// Load projects Block Stack blocks into Docker service templates.
 func Load(directory string, name string, host string) (map[string]Stack, error) {
-	stacks, err := Read(directory, name)
+	current, err := Resolve(directory, name)
 	if err != nil {
 		return nil, err
 	}
@@ -426,7 +465,6 @@ func Load(directory string, name string, host string) (map[string]Stack, error) 
 	if err != nil {
 		return nil, err
 	}
-	current := stacks[name]
 	for _, instance := range current.Blocks {
 		spec, err := runtime.Spec(instance)
 		if err != nil {
@@ -434,8 +472,7 @@ func Load(directory string, name string, host string) (map[string]Stack, error) 
 		}
 		current.Services = append(current.Services, swarm.Service{ID: instance.Inspect().Hash, Spec: spec})
 	}
-	stacks[name] = current
-	return stacks, nil
+	return map[string]Stack{current.Name: current}, nil
 }
 
 func compile(stacks map[string]Stack, name string, manifests map[string]pack.File) error {
@@ -564,8 +601,37 @@ func references(folder string) ([]string, error) {
 	return result, nil
 }
 
+type contents interface {
+	Read(name string) (pack.File, error)
+	Directories(name string) ([]string, error)
+}
+
+type filesystem string
+
+func (folder filesystem) Read(name string) (pack.File, error) {
+	return pack.Read(filepath.Join(string(folder), filepath.FromSlash(name)))
+}
+
+func (folder filesystem) Directories(name string) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(string(folder), filepath.FromSlash(name)))
+	if err != nil {
+		return nil, err
+	}
+	var directories []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			directories = append(directories, entry.Name())
+		}
+	}
+	return directories, nil
+}
+
 func build(folder string, name string) (Stack, map[string]pack.File, error) {
-	router, err := pack.Read(filepath.Join(folder, pack.Stack))
+	return compose(filesystem(folder), folder, name)
+}
+
+func compose(files contents, location, name string) (Stack, map[string]pack.File, error) {
+	router, err := files.Read(pack.Stack)
 	if err != nil {
 		return Stack{}, nil, fmt.Errorf("read router: %w", err)
 	}
@@ -588,13 +654,9 @@ func build(folder string, name string) (Stack, map[string]pack.File, error) {
 	routerBlock := domain{Block: base, name: name}
 	routerBlock.Block = block.Gateway(routerBlock)(routerBlock.Block)
 	routerBlock.Block, _ = block.Reflect{Self: routerBlock}.Apply(routerBlock.Block)
-	current := Stack{Name: name, Location: folder, Blocks: []block.Block{routerBlock}}
+	current := Stack{Name: name, Location: location, Blocks: []block.Block{routerBlock}}
 	manifests := map[string]pack.File{"": router}
-	if _, err := os.Stat(filepath.Join(folder, pack.Block)); err == nil {
-		if _, err := seed(routerBlock, folder, manifests, &current.Blocks); err != nil {
-			return Stack{}, nil, err
-		}
-	} else if !os.IsNotExist(err) {
+	if err := seed(files, routerBlock, ".", manifests, &current.Blocks); err != nil {
 		return Stack{}, nil, err
 	}
 	for _, instance := range current.Blocks {
@@ -605,10 +667,13 @@ func build(folder string, name string) (Stack, map[string]pack.File, error) {
 	return current, manifests, nil
 }
 
-func seed(parent block.Block, folder string, manifests map[string]pack.File, blocks *[]block.Block) (block.Block, error) {
-	file, err := pack.Read(filepath.Join(folder, pack.Block))
+func seed(files contents, parent block.Block, folder string, manifests map[string]pack.File, blocks *[]block.Block) error {
+	file, err := files.Read(path.Join(folder, pack.Block))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	base := cast(block.New(
 		block.From(file.Image.String()),
@@ -628,32 +693,22 @@ func seed(parent block.Block, folder string, manifests map[string]pack.File, blo
 		current, err = parent.Stack(base, file.Templates()...)
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	current, _ = block.Reflect{Self: current}.Apply(current)
 	manifests[current.Inspect().Path] = file
 	*blocks = append(*blocks, current)
-	entries, err := os.ReadDir(folder)
+	directories, err := files.Directories(folder)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	sort.Slice(entries, func(left int, right int) bool { return entries[left].Name() < entries[right].Name() })
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		child := filepath.Join(folder, entry.Name())
-		if _, err := os.Stat(filepath.Join(child, pack.Block)); err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return nil, err
-		}
-		if _, err := seed(current, child, manifests, blocks); err != nil {
-			return nil, err
+	sort.Strings(directories)
+	for _, child := range directories {
+		if err := seed(files, current, path.Join(folder, child), manifests, blocks); err != nil {
+			return err
 		}
 	}
-	return current, nil
+	return nil
 }
 
 func connect(stacks map[string]Stack, files map[string]map[string]pack.File) error {
