@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	defaultOverlayImage = "microstacks/overlay@sha256:f3bea8f08cc1d29235d3c352d559e30c9b3af85fc29bba4df6169b1c394ba23b"
+	defaultOverlayImage = "microstacks/overlay@sha256:abb52f747dc8aa3b243f209c69cb077f8b7d99fe848ec5cb90af20daae09ac3e"
 	hostOverlayName     = "microstacks-host-overlay"
 	dnsBind             = "MICROSTACKS_DNS_BIND_ADDRESS"
 )
