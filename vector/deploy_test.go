@@ -10,11 +10,15 @@ import (
 	"testing"
 )
 
-func TestAdvertiseUsesEdgeAssignmentForWildcard(t *testing.T) {
-	if got := advertise("0.0.0.0"); got != "edge assigned address" {
-		t.Fatalf("advertise() = %q, want edge assigned address", got)
-	}
-	if got := advertise("127.2.3.4"); got != "127.2.3.4" {
-		t.Fatalf("advertise() = %q, want explicit address", got)
+func TestAdvertise(t *testing.T) {
+	for _, test := range []struct{ address, domain, want string }{
+		{"", "demo.microstacks.local", "edge assigned address"},
+		{"0.0.0.0", "demo.microstacks.local", "edge assigned address"},
+		{"0.0.0.0", "", "0.0.0.0"},
+		{"127.2.3.4", "", "127.2.3.4"},
+	} {
+		if got := advertise(test.address, test.domain); got != test.want {
+			t.Errorf("advertise(%q, %q) = %q, want %q", test.address, test.domain, got, test.want)
+		}
 	}
 }

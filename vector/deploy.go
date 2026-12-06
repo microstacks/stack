@@ -9,7 +9,6 @@ package vector
 import (
 	"context"
 	"fmt"
-	"net"
 	"time"
 
 	"github.com/docker/docker/api/types"
@@ -89,9 +88,9 @@ func (current Deployment) Stage(source Stack) (Map, error) {
 		return Map{}, fmt.Errorf("block stack %s has no router", current.Control)
 	}
 	fmt.Printf("Vector map staged: %s (%d vectors, instance %d)\n", mapping.Name, count, mapping.Index)
-	fmt.Printf("Domain mapped: %s -> %s\n", mapping.Name, advertise(mapping.Address))
+	fmt.Printf("Domain mapped: %s -> %s\n", mapping.Name, advertise(mapping.Address, mapping.DNS))
 	if current.DNS != "" {
-		fmt.Printf("DNS mapped: %s -> %s\n", current.DNS, advertise(current.Address))
+		fmt.Printf("DNS mapped: %s -> %s\n", current.DNS, advertise(current.Address, current.DNS))
 	}
 	return mapping, nil
 }
@@ -111,8 +110,8 @@ func (mapping Map) Deploy(nodes ...string) error {
 	}).Snap()
 }
 
-func advertise(address string) string {
-	if ip := net.ParseIP(address); ip != nil && ip.IsUnspecified() {
+func advertise(address, domain string) string {
+	if address == "" || (address == "0.0.0.0" && domain != "") {
 		return "edge assigned address"
 	}
 	return address

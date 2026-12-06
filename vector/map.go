@@ -688,7 +688,9 @@ func rewriteEnv(envs []string, current Map, index int, gateway bool, dns string)
 		result = setEnv(result, "DOMAIN", domain)
 		result = setEnv(result, "com.microstacks.path", current.Name)
 	}
-	if address := net.ParseIP(strings.Trim(current.Address, "[]")); address != nil && !address.IsUnspecified() {
+	// Older named deployments stored the wildcard as an allocation sentinel.
+	if address := net.ParseIP(strings.Trim(current.Address, "[]")); address != nil &&
+		(!address.IsUnspecified() || (address.Equal(net.IPv4zero) && current.DNS == "")) {
 		result = setEnv(result, "com.microstacks.edge.address", address.String())
 	}
 	if dns != "" {

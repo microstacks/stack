@@ -122,7 +122,7 @@ func Name(value string) Option {
 	return func(current *request) { current.name = strings.TrimSpace(value) }
 }
 
-// Address sets the requested ingress address.
+// Address sets the requested ingress address. Use 0.0.0.0 without Domain to bind all IPv4 interfaces.
 func Address(value string) Option {
 	return func(current *request) { current.address = strings.TrimSpace(value) }
 }
@@ -142,7 +142,7 @@ func (current Scheduler) Stage(source hub.Stack, options ...Option) (Map, error)
 	if strings.TrimSpace(source.Name) == "" {
 		return Map{}, fmt.Errorf("Block Stack is required")
 	}
-	settings := request{address: "0.0.0.0"}
+	var settings request
 	for _, option := range options {
 		option(&settings)
 	}

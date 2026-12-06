@@ -198,10 +198,15 @@ func TestVectorSpecExposesRequestedAddressWithoutDNSName(t *testing.T) {
 		}}},
 	}}
 
-	mapping := Map{Name: "1.example", Control: "example", Address: "127.2.3.4", Network: "map-network"}
-	spec := mapping.Spec(source, Slot(1))
-	if got := envValue(spec.TaskTemplate.ContainerSpec, block.ENDPOINT+".tcp.80"); got != ingress {
-		t.Fatalf("router endpoint = %q, want %s", got, ingress)
+	for _, address := range []string{"127.2.3.4", "0.0.0.0"} {
+		mapping := Map{Name: "1.example", Control: "example", Address: address, Network: "map-network"}
+		spec := mapping.Spec(source, Slot(1))
+		if got := envValue(spec.TaskTemplate.ContainerSpec, block.ENDPOINT+".tcp.80"); got != ingress {
+			t.Fatalf("router endpoint = %q, want %s", got, ingress)
+		}
+		if got := envValue(spec.TaskTemplate.ContainerSpec, "com.microstacks.edge.address"); got != address {
+			t.Fatalf("edge address = %q, want %q", got, address)
+		}
 	}
 }
 
