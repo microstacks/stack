@@ -48,7 +48,7 @@ func (model Model) Project() ([]Projection, error) {
 		return nil, err
 	}
 	mapping := model.Map
-	mapping.resolver = mapGatewayDNS(vectors, model.Map.Network)
+	mapping.resolver = mapRouterDNS(vectors)
 	mapping.parents = internalParents(sources)
 	mapping.route = route(sources)
 
@@ -62,11 +62,7 @@ func (model Model) Project() ([]Projection, error) {
 			continue
 		}
 		found[source.ID] = true
-		current := mapping
-		if gateway(vector.Type) || linked(source.Spec.Labels) {
-			current.resolver = ""
-		}
-		desired := current.Spec(*source, Slot(vector.Index))
+		desired := mapping.Spec(*source, Slot(vector.Index))
 		desired.Annotations.Name = vector.Service.Spec.Name
 		desired.Mode = vector.Service.Spec.Mode
 		desired.TaskTemplate.Placement = vector.Service.Spec.TaskTemplate.Placement

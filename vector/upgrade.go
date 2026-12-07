@@ -59,8 +59,7 @@ func Upgrade(ctx context.Context, client *dockerclient.Client, sources *Catalog,
 				return err
 			}
 		}
-		gatewayDNS := mapGatewayDNS(vectors, current.Network)
-		current.resolver = gatewayDNS
+		current.resolver = mapRouterDNS(vectors)
 		current.parents = internalParents(desired)
 		current.route = route(desired)
 		for _, vector := range selected {

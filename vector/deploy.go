@@ -9,11 +9,10 @@ package vector
 import (
 	"context"
 	"fmt"
-	"time"
 
-	"github.com/docker/docker/api/types"
 	swarmtypes "github.com/docker/docker/api/types/swarm"
 	dockerclient "github.com/docker/docker/client"
+	"github.com/microstacks/stack/block"
 )
 
 // Deployment describes one Vector Map staged from one filesystem Block Stack.
@@ -56,6 +55,15 @@ func (current Deployment) Stage(source Stack) (Map, error) {
 		return Map{}, err
 	}
 	mapping.route = route(source.Blocks)
+	for _, candidate := range source.Blocks {
+		if gateway(candidate.Spec.Labels[block.TYPE]) && !linked(candidate.Spec.Labels) {
+			mapping.resolver = routerDNS(mapping.name(candidate, mapping.slot(candidate, Slot(1)).index))
+			break
+		}
+	}
+	if mapping.resolver == "" {
+		return Map{}, fmt.Errorf("block stack %s has no router", current.Control)
+	}
 	for _, block := range source.Blocks {
 		if !linked(block.Spec.Labels) {
 			continue
@@ -65,27 +73,15 @@ func (current Deployment) Stage(source Stack) (Map, error) {
 		}
 	}
 	mapping.parents = internalParents(source.Blocks)
-	gatewayDNS := ""
 	count := 0
 	for _, block := range source.Blocks {
 		if linked(block.Spec.Labels) {
 			continue
 		}
-		mapping.resolver = gatewayDNS
-		instance, err := mapping.Stage(block, Slot(1))
-		if err != nil {
+		if _, err := mapping.Stage(block, Slot(1)); err != nil {
 			return Map{}, err
 		}
 		count++
-		if gateway(instance.Type) {
-			gatewayDNS, err = mapping.wait(instance.Service.ID)
-			if err != nil {
-				return Map{}, err
-			}
-		}
-	}
-	if gatewayDNS == "" {
-		return Map{}, fmt.Errorf("block stack %s has no router", current.Control)
 	}
 	fmt.Printf("Vector map staged: %s (%d vectors, instance %d)\n", mapping.Name, count, mapping.Index)
 	fmt.Printf("Domain mapped: %s -> %s\n", mapping.Name, advertise(mapping.Address, mapping.DNS))
@@ -115,19 +111,4 @@ func advertise(address, domain string) string {
 		return "edge assigned address"
 	}
 	return address
-}
-
-func (mapping Map) wait(service string) (string, error) {
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		current, _, err := mapping.client.ServiceInspectWithRaw(mapping.context, service, types.ServiceInspectOptions{})
-		if err != nil {
-			return "", err
-		}
-		if address := GatewayDNS(current, mapping.Network); address != "" {
-			return address, nil
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	return "", fmt.Errorf("router vector did not receive a network VIP")
 }

@@ -47,6 +47,7 @@ const (
 	RuntimeLabel = "com.microstacks.vector.runtime"
 	HostLabel    = "com.microstacks.vector.host"
 	ingress      = "com.microstacks.edge.local"
+	routerDNSKey = "MICROSTACKS_ROUTER_DNS"
 )
 
 type Map struct {
@@ -448,7 +449,7 @@ func (mapping Map) Spec(source swarmtypes.Service, options ...Option) swarmtypes
 	connector := linked(source.Spec.Labels)
 	router := gateway(source.Spec.Labels[block.TYPE])
 	spec := source.Spec
-	name := vectorName(mapping.Name, source.Spec.Labels[block.BLOCK], source.Spec.Labels[block.PATH], config.index)
+	name := mapping.name(source, config.index)
 	spec.Annotations.Name = name
 	spec.Annotations.Labels = copyMap(spec.Annotations.Labels)
 	relabel(spec.Annotations.Labels, source.Spec.Name, name)
@@ -495,13 +496,8 @@ func (mapping Map) Spec(source swarmtypes.Service, options ...Option) swarmtypes
 		if connector {
 			container.Env = removeEnv(container.Env, "INSTANCE")
 		} else {
-			resolver := mapping.resolver
-			// On native single-node installs only the router mounts Docker's socket.
-			if resolver != "" && !router && envValue(container, docker.SWARM) != "unix://"+docker.SOCKET {
-				resolver = loopback(1)
-			}
 			address := VectorAddress(mapping.Name, normalizePath(source.Spec.Labels[block.PATH]), source.Spec.Labels[block.TYPE], config.index)
-			container.Env = rewriteEnv(container.Env, mapping, config.index, router, resolver)
+			container.Env = rewriteEnv(container.Env, mapping, config.index, router)
 			container.Env = setEnv(container.Env, MapLabel, mapping.Name)
 			container.Env = exportTo(container.Env, mapping.parents[source.Spec.Labels[block.BLOCK]])
 			if router && (mapping.DNS != "" || mapping.Address != "") {
@@ -519,7 +515,7 @@ func (mapping Map) Spec(source swarmtypes.Service, options ...Option) swarmtypes
 				container.Env = setEnv(container.Env, "com.microstacks.path", mapping.Name)
 			}
 		}
-		if mapping.resolver != "" && !router {
+		if mapping.resolver != "" && !router && !connector {
 			container.DNSConfig = nil
 		}
 		container.Args = append([]string(nil), container.Args...)
@@ -534,6 +530,10 @@ func (mapping Map) Spec(source swarmtypes.Service, options ...Option) swarmtypes
 	replicas := uint64(0)
 	spec.Mode = swarmtypes.ServiceMode{Replicated: &swarmtypes.ReplicatedService{Replicas: &replicas}}
 	return spec
+}
+
+func (mapping Map) name(source swarmtypes.Service, index int) string {
+	return vectorName(mapping.Name, source.Spec.Labels[block.BLOCK], source.Spec.Labels[block.PATH], index)
 }
 
 func (mapping Map) slot(source swarmtypes.Service, options ...Option) setting {
@@ -565,17 +565,8 @@ func argument(arguments []string, prefix string, value string) []string {
 	return append(arguments, option)
 }
 
-func GatewayDNS(service swarmtypes.Service, network string) string {
-	for _, vip := range service.Endpoint.VirtualIPs {
-		if vip.NetworkID != network {
-			continue
-		}
-		address, _, err := net.ParseCIDR(vip.Addr)
-		if err == nil {
-			return address.String()
-		}
-	}
-	return ""
+func routerDNS(name string) string {
+	return "tasks." + name
 }
 
 func SourceFor(v Instance, sources []swarmtypes.Service) (swarmtypes.Service, error) {
@@ -677,7 +668,7 @@ func linked(labels map[string]string) bool {
 	return labels[block.LINK] != "" || block.Target(labels) != ""
 }
 
-func rewriteEnv(envs []string, current Map, index int, gateway bool, dns string) []string {
+func rewriteEnv(envs []string, current Map, index int, gateway bool) []string {
 	result := append([]string(nil), envs...)
 	result = setEnv(result, "INSTANCE", strconv.Itoa(index))
 	if gateway {
@@ -693,8 +684,9 @@ func rewriteEnv(envs []string, current Map, index int, gateway bool, dns string)
 		(!address.IsUnspecified() || (address.Equal(net.IPv4zero) && current.DNS == "")) {
 		result = setEnv(result, "com.microstacks.edge.address", address.String())
 	}
-	if dns != "" {
-		result = setEnv(result, "DNS", dns)
+	if !gateway && current.resolver != "" {
+		result = setEnv(result, "DNS", loopback(1))
+		result = setEnv(result, routerDNSKey, current.resolver)
 	}
 	return result
 }

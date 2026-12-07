@@ -55,7 +55,7 @@ func TestVectorSpecStagesIndependentService(t *testing.T) {
 		Mode: swarmtypes.ServiceMode{Replicated: &swarmtypes.ReplicatedService{Replicas: &replicas}},
 	}}
 
-	mapping := Map{Name: "example.com", Control: "example.com", Network: "map-network", resolver: "10.1.0.2"}
+	mapping := Map{Name: "example.com", Control: "example.com", Network: "map-network", resolver: "tasks.vector-router"}
 	spec := mapping.Spec(source, Slot(2))
 	if spec.Labels[block.BLOCK] != "block-hash" || spec.Labels[BlockLabel] != "block-hash" {
 		t.Fatalf("labels = %#v", spec.Labels)
@@ -109,8 +109,27 @@ func TestVectorSpecStagesIndependentService(t *testing.T) {
 	source.Spec.TaskTemplate.ContainerSpec.Env = append(source.Spec.TaskTemplate.ContainerSpec.Env,
 		"MICROSTACKS_SWARM_ENDPOINT=unix:///var/run/docker.sock")
 	native := mapping.Spec(source, Slot(2)).TaskTemplate.ContainerSpec
-	if got := envValue(native, "DNS"); got != mapping.resolver {
-		t.Fatalf("native DNS = %q, want router %s", got, mapping.resolver)
+	if got := envValue(native, "DNS"); got != "127.0.0.1" {
+		t.Fatalf("native DNS = %q, want local Overlay", got)
+	}
+	for _, container := range []*swarmtypes.ContainerSpec{spec.TaskTemplate.ContainerSpec, native} {
+		if got := envValue(container, routerDNSKey); got != mapping.resolver {
+			t.Fatalf("router DNS name = %q, want %s", got, mapping.resolver)
+		}
+	}
+}
+
+func TestMapRouterDNSDoesNotNeedAVirtualIP(t *testing.T) {
+	instances := []Instance{
+		{Type: block.COMPONENT, Service: swarmtypes.Service{Spec: swarmtypes.ServiceSpec{
+			Annotations: swarmtypes.Annotations{Name: "vector-app"},
+		}}},
+		{Type: block.GATEWAY, Service: swarmtypes.Service{Spec: swarmtypes.ServiceSpec{
+			Annotations: swarmtypes.Annotations{Name: "vector-router"},
+		}}},
+	}
+	if got := mapRouterDNS(instances); got != "tasks.vector-router" {
+		t.Fatalf("router DNS name = %q, want tasks.vector-router", got)
 	}
 }
 
