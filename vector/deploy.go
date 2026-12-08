@@ -55,13 +55,14 @@ func (current Deployment) Stage(source Stack) (Map, error) {
 		return Map{}, err
 	}
 	mapping.route = route(source.Blocks)
+	hasRouter := false
 	for _, candidate := range source.Blocks {
 		if gateway(candidate.Spec.Labels[block.TYPE]) && !linked(candidate.Spec.Labels) {
-			mapping.resolver = routerDNS(mapping.name(candidate, mapping.slot(candidate, Slot(1)).index))
+			hasRouter = true
 			break
 		}
 	}
-	if mapping.resolver == "" {
+	if !hasRouter {
 		return Map{}, fmt.Errorf("block stack %s has no router", current.Control)
 	}
 	for _, block := range source.Blocks {

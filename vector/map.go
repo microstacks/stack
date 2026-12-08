@@ -47,7 +47,6 @@ const (
 	RuntimeLabel = "com.microstacks.vector.runtime"
 	HostLabel    = "com.microstacks.vector.host"
 	ingress      = "com.microstacks.edge.local"
-	routerDNSKey = "MICROSTACKS_ROUTER_DNS"
 )
 
 type Map struct {
@@ -62,7 +61,6 @@ type Map struct {
 	Network  string
 	context  context.Context
 	client   *dockerclient.Client
-	resolver string
 	parents  map[string][]string
 	route    string
 }
@@ -515,7 +513,7 @@ func (mapping Map) Spec(source swarmtypes.Service, options ...Option) swarmtypes
 				container.Env = setEnv(container.Env, "com.microstacks.path", mapping.Name)
 			}
 		}
-		if mapping.resolver != "" && !router && !connector {
+		if !router && !connector {
 			container.DNSConfig = nil
 		}
 		container.Args = append([]string(nil), container.Args...)
@@ -563,10 +561,6 @@ func argument(arguments []string, prefix string, value string) []string {
 		}
 	}
 	return append(arguments, option)
-}
-
-func routerDNS(name string) string {
-	return "tasks." + name
 }
 
 func SourceFor(v Instance, sources []swarmtypes.Service) (swarmtypes.Service, error) {
@@ -684,9 +678,8 @@ func rewriteEnv(envs []string, current Map, index int, gateway bool) []string {
 		(!address.IsUnspecified() || (address.Equal(net.IPv4zero) && current.DNS == "")) {
 		result = setEnv(result, "com.microstacks.edge.address", address.String())
 	}
-	if !gateway && current.resolver != "" {
+	if !gateway {
 		result = setEnv(result, "DNS", loopback(1))
-		result = setEnv(result, routerDNSKey, current.resolver)
 	}
 	return result
 }

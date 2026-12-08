@@ -39,7 +39,6 @@ func Scale(ctx context.Context, client *dockerclient.Client, target string, desi
 	if err != nil {
 		return err
 	}
-	current.resolver = mapRouterDNS(vectors)
 	current.parents = internalParents(sources)
 	current.route = route(sources)
 	for _, source := range sources {
@@ -59,13 +58,4 @@ func Scale(ctx context.Context, client *dockerclient.Client, target string, desi
 		return nil
 	}
 	return fmt.Errorf("vector path %s not found", target)
-}
-
-func mapRouterDNS(vectors []Instance) string {
-	for _, current := range vectors {
-		if gateway(current.Type) && current.Service.Spec.Name != "" {
-			return routerDNS(current.Service.Spec.Name)
-		}
-	}
-	return ""
 }

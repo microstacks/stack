@@ -59,7 +59,6 @@ func Upgrade(ctx context.Context, client *dockerclient.Client, sources *Catalog,
 				return err
 			}
 		}
-		current.resolver = mapRouterDNS(vectors)
 		current.parents = internalParents(desired)
 		current.route = route(desired)
 		for _, vector := range selected {

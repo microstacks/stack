@@ -224,9 +224,8 @@ func (cluster swarm) Spec(instance block.Block) (swarmtypes.ServiceSpec, error) 
 		Mode: mode,
 	}
 
-	// Gateway tasks use edge DNS for outside-facing names such as
-	// com.microstacks.edge.local. Regular blocks use gateway DNS so internal
-	// service discovery remains scoped to the router's block graph.
+	// Gateway tasks use edge DNS for outside-facing names. Regular blocks
+	// keep application DNS on their own Overlay loopback listener.
 	if config.Type == block.GATEWAY {
 		dnsAddress := setting(config.Envs, EDGEADDR)
 		if dnsAddress != "" {

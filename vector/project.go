@@ -48,7 +48,6 @@ func (model Model) Project() ([]Projection, error) {
 		return nil, err
 	}
 	mapping := model.Map
-	mapping.resolver = mapRouterDNS(vectors)
 	mapping.parents = internalParents(sources)
 	mapping.route = route(sources)
 
