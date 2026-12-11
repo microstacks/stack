@@ -78,14 +78,14 @@ func TestGitHubReadsPinnedBlockStack(t *testing.T) {
 	}))
 	defer server.Close()
 	api := github{endpoint: server.URL, raw: server.URL, client: server.Client()}
-	first, err := definition(api, "github.com/user/wordpress")
+	first, err := definition(api, stackHub{}, "github.com/user/wordpress")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if first.Name != "wordpress" || first.Location != "https://github.com/user/wordpress?ref="+revision {
 		t.Fatalf("name = %q, location = %q", first.Name, first.Location)
 	}
-	reloaded, err := definition(api, first.Location, first.Name)
+	reloaded, err := definition(api, stackHub{}, first.Location, first.Name)
 	if err != nil {
 		t.Fatal(err)
 	}

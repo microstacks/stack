@@ -94,7 +94,7 @@ func (current Gateway) Stack(child block.Block, templates ...block.Template) (bl
 }
 
 // Connect opens a Block Stack repository at a filesystem path or file URL.
-// Use Resolve to read a Block Stack from GitHub.
+// Use Resolve to read a Block Stack from a remote source.
 func Connect(address string) (*Repository, error) {
 	address = strings.TrimSpace(address)
 	if address == "" {
@@ -411,17 +411,20 @@ func Read(directory string, name string) (map[string]Stack, error) {
 	return map[string]Stack{current.Name: current}, nil
 }
 
-// Resolve reads one Block Stack from a local directory or a public GitHub
-// repository. The directory or repository name is used unless overridden.
+// Resolve reads one Block Stack from a local directory, public GitHub repository,
+// or public StackHub listing. The directory or repository name is used unless overridden.
 func Resolve(address string, names ...string) (Stack, error) {
-	return definition(githubAPI, address, names...)
+	return definition(githubAPI, stackHubAPI, address, names...)
 }
 
-func definition(api github, address string, names ...string) (Stack, error) {
+func definition(api github, catalog stackHub, address string, names ...string) (Stack, error) {
 	if len(names) > 1 {
 		return Stack{}, fmt.Errorf("expected at most one Block Stack name")
 	}
-	repository, found, err := remote(address)
+	repository, found, err := catalog.resolve(address)
+	if !found && err == nil {
+		repository, found, err = remote(address)
+	}
 	if err != nil {
 		return Stack{}, err
 	}

@@ -221,6 +221,10 @@ func (api github) json(endpoint string, value any) error {
 }
 
 func (api github) get(address, accept string) ([]byte, error) {
+	return readRemote(api.client, "GitHub", address, accept)
+}
+
+func readRemote(client *http.Client, source, address, accept string) ([]byte, error) {
 	request, err := http.NewRequest(http.MethodGet, address, nil)
 	if err != nil {
 		return nil, err
@@ -228,20 +232,20 @@ func (api github) get(address, accept string) ([]byte, error) {
 	if accept != "" {
 		request.Header.Set("Accept", accept)
 	}
-	response, err := api.client.Do(request)
+	response, err := client.Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("request GitHub: %w", err)
+		return nil, fmt.Errorf("request %s: %w", source, err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GitHub %s: %s", address, response.Status)
+		return nil, fmt.Errorf("%s %s: %s", source, address, response.Status)
 	}
 	payload, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil {
-		return nil, fmt.Errorf("read GitHub %s: %w", address, err)
+		return nil, fmt.Errorf("read %s %s: %w", source, address, err)
 	}
 	if len(payload) > limit {
-		return nil, fmt.Errorf("GitHub response for %s exceeds size limit", address)
+		return nil, fmt.Errorf("%s response for %s exceeds size limit", source, address)
 	}
 	return payload, nil
 }
