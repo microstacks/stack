@@ -74,6 +74,27 @@ func TestStackHubRejectsInvalidReferences(t *testing.T) {
 	}
 }
 
+func TestStackHubMarksOnlyDeployLookups(t *testing.T) {
+	accepted := make(chan string, 2)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		accepted <- r.Header.Get("Accept")
+		if r.Method != http.MethodGet || r.URL.Path != "/api/stacks/by-path/owner/stack/deployment" {
+			t.Errorf("unexpected lookup: %s %s", r.Method, r.URL)
+		}
+		fmt.Fprint(w, `{"owner":"owner","repo":"repo","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`)
+	}))
+	defer server.Close()
+	for _, expected := range []string{"application/json", "application/vnd.stackhub.deploy+json"} {
+		catalog := stackHub{endpoint: server.URL, client: server.Client(), deploy: expected != "application/json"}
+		if _, found, err := catalog.resolve("stackhub.cloud/owner/stack"); !found || err != nil {
+			t.Fatalf("resolve: found=%v, err=%v", found, err)
+		}
+		if mediaType := <-accepted; mediaType != expected {
+			t.Fatalf("got lookup media type %q, want %q", mediaType, expected)
+		}
+	}
+}
+
 func TestStackHubRejectsUnpinnedSources(t *testing.T) {
 	for _, tc := range []struct {
 		slug, response, want string

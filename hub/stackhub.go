@@ -16,6 +16,7 @@ import (
 )
 
 const stackHubHost = "stackhub.cloud"
+const stackHubDeployMediaType = "application/vnd.stackhub.deploy+json"
 
 var stackHubAPI = stackHub{endpoint: "https://" + stackHubHost, client: githubAPI.client}
 
@@ -27,6 +28,7 @@ var (
 type stackHub struct {
 	endpoint string
 	client   *http.Client
+	deploy   bool
 }
 
 func (catalog stackHub) resolve(address string) (reference, bool, error) {
@@ -45,7 +47,11 @@ func (catalog stackHub) resolve(address string) (reference, bool, error) {
 		!stackHubOwner.MatchString(owner) || !stackHubSlug.MatchString(slug) {
 		return reference{}, true, fmt.Errorf("expected a public StackHub listing (stackhub.cloud/owner/stack)")
 	}
-	payload, err := readRemote(catalog.client, "StackHub", catalog.endpoint+"/api/stacks/by-path/"+owner+"/"+slug+"/deployment", "application/json")
+	accept := "application/json"
+	if catalog.deploy {
+		accept = stackHubDeployMediaType
+	}
+	payload, err := readRemote(catalog.client, "StackHub", catalog.endpoint+"/api/stacks/by-path/"+owner+"/"+slug+"/deployment", accept)
 	if err != nil {
 		return reference{}, true, err
 	}

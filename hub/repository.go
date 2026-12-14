@@ -417,6 +417,14 @@ func Resolve(address string, names ...string) (Stack, error) {
 	return definition(githubAPI, stackHubAPI, address, names...)
 }
 
+// ResolveForDeploy marks the existing StackHub lookup as a deploy request.
+// Local and GitHub sources resolve exactly as they do with Resolve.
+func ResolveForDeploy(address string, names ...string) (Stack, error) {
+	catalog := stackHubAPI
+	catalog.deploy = true
+	return definition(githubAPI, catalog, address, names...)
+}
+
 func definition(api github, catalog stackHub, address string, names ...string) (Stack, error) {
 	if len(names) > 1 {
 		return Stack{}, fmt.Errorf("expected at most one Block Stack name")
