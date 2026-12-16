@@ -9,6 +9,7 @@ package hub
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -126,5 +127,63 @@ func TestGitHubRejectsInvalidReferences(t *testing.T) {
 		if _, _, err := remote(address); err == nil {
 			t.Errorf("accepted %q", address)
 		}
+	}
+}
+
+type githubRoundTripper func(*http.Request) (*http.Response, error)
+
+func (transport githubRoundTripper) RoundTrip(request *http.Request) (*http.Response, error) {
+	return transport(request)
+}
+
+func TestGitHubTokenStaysOnRESTAPI(t *testing.T) {
+	t.Setenv("MICROSTACKS_GITHUB_TOKEN", " test-token ")
+	api := githubAPI
+	client := *api.client
+	client.Transport = githubRoundTripper(func(request *http.Request) (*http.Response, error) {
+		want := ""
+		if request.URL.Host == "api.github.com" {
+			want = "Bearer test-token"
+		}
+		if got := request.Header.Get("Authorization"); got != want {
+			t.Errorf("unexpected Authorization header on %s", request.URL.Host)
+		}
+		if request.URL.Path == "/redirect" {
+			return &http.Response{StatusCode: http.StatusFound, Status: "302 Found", Header: http.Header{"Location": {"https://example.test/"}}, Body: io.NopCloser(strings.NewReader(""))}, nil
+		}
+		if request.URL.Host == "example.test" && request.URL.Path == "/" {
+			t.Error("followed a cross-host GitHub API redirect")
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+	})
+	api.client = &client
+	if err := api.json("/metadata", &map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.get(api.raw+"/public/.stack", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readRemote(api.client, "StackHub", "https://stackhub.cloud/listing", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.json("/redirect", &map[string]any{}); err == nil {
+		t.Fatal("expected cross-host redirect to fail")
+	}
+	api.endpoint = "https://example.test"
+	if err := api.json("/metadata", &map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGitHubReportsRateLimit(t *testing.T) {
+	client := &http.Client{Transport: githubRoundTripper(func(_ *http.Request) (*http.Response, error) {
+		headers := make(http.Header)
+		headers.Set("X-RateLimit-Remaining", "0")
+		headers.Set("X-RateLimit-Reset", "1234567890")
+		return &http.Response{StatusCode: http.StatusForbidden, Status: "403 Forbidden", Header: headers, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+	})}
+	_, err := readRemote(client, "GitHub", githubEndpoint+"/metadata", metadata)
+	if err == nil || !strings.Contains(err.Error(), "API rate limit exhausted; reset epoch 1234567890") {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }

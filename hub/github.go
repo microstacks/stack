@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"regexp"
 	"strings"
@@ -23,12 +24,13 @@ import (
 )
 
 const (
-	metadata = "application/vnd.github+json"
-	limit    = 8 << 20
+	githubEndpoint = "https://api.github.com"
+	metadata       = "application/vnd.github+json"
+	limit          = 8 << 20
 )
 
 var githubAPI = github{
-	endpoint: "https://api.github.com",
+	endpoint: githubEndpoint,
 	raw:      "https://raw.githubusercontent.com",
 	client: &http.Client{
 		Timeout: 20 * time.Second,
@@ -210,7 +212,17 @@ func (files snapshot) Directories(name string) ([]string, error) {
 }
 
 func (api github) json(endpoint string, value any) error {
-	payload, err := api.get(api.endpoint+endpoint, metadata)
+	request, err := remoteRequest(api.endpoint+endpoint, metadata)
+	if err != nil {
+		return err
+	}
+	// Send credentials only to the GitHub REST API, never to raw files or StackHub.
+	if api.endpoint == githubEndpoint {
+		if token := strings.TrimSpace(os.Getenv("MICROSTACKS_GITHUB_TOKEN")); token != "" {
+			request.Header.Set("Authorization", "Bearer "+token)
+		}
+	}
+	payload, err := readResponse(api.client, "GitHub", request)
 	if err != nil {
 		return err
 	}
@@ -225,6 +237,14 @@ func (api github) get(address, accept string) ([]byte, error) {
 }
 
 func readRemote(client *http.Client, source, address, accept string) ([]byte, error) {
+	request, err := remoteRequest(address, accept)
+	if err != nil {
+		return nil, err
+	}
+	return readResponse(client, source, request)
+}
+
+func remoteRequest(address, accept string) (*http.Request, error) {
 	request, err := http.NewRequest(http.MethodGet, address, nil)
 	if err != nil {
 		return nil, err
@@ -232,12 +252,25 @@ func readRemote(client *http.Client, source, address, accept string) ([]byte, er
 	if accept != "" {
 		request.Header.Set("Accept", accept)
 	}
+	return request, nil
+}
+
+func readResponse(client *http.Client, source string, request *http.Request) ([]byte, error) {
+	address := request.URL.String()
 	response, err := client.Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("request %s: %w", source, err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
+		if source == "GitHub" && (response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusTooManyRequests) {
+			if response.Header.Get("X-RateLimit-Remaining") == "0" {
+				return nil, fmt.Errorf("GitHub %s: %s (API rate limit exhausted; reset epoch %s)", address, response.Status, response.Header.Get("X-RateLimit-Reset"))
+			}
+			if retry := response.Header.Get("Retry-After"); retry != "" {
+				return nil, fmt.Errorf("GitHub %s: %s (retry after %s)", address, response.Status, retry)
+			}
+		}
 		return nil, fmt.Errorf("%s %s: %s", source, address, response.Status)
 	}
 	payload, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
