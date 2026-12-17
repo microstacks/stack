@@ -9,9 +9,12 @@ package vector
 import (
 	"context"
 	"fmt"
+	"net"
+	"net/netip"
 	"os"
 	"strings"
 
+	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/api/types/strslice"
@@ -22,9 +25,11 @@ import (
 )
 
 const (
-	defaultOverlayImage = "microstacks/overlay@sha256:1f44b8270de799f01adf8c2341363018494fefb49ca9fb84ebca1d777c5df5d7"
+	defaultOverlayImage = "microstacks/overlay@sha256:94ab146af62c1e611f3c24ab89121cb615d73970d521fe4ca10886d56faac9a7"
 	hostOverlayName     = "microstacks-host-overlay"
 	dnsBind             = "MICROSTACKS_DNS_BIND_ADDRESS"
+	discoveryEndpoint   = "MICROSTACKS_DISCOVERY_ENDPOINT"
+	discoveryPort       = "5354"
 )
 
 // Prepare starts the runtime support on a native manager.
@@ -36,10 +41,50 @@ func (current Placement) Prepare() error {
 	if _, err := local(current.Context, client); err != nil {
 		return err
 	}
-	return prepare(current.Context, client, client.DaemonHost())
+	discovery, err := managerDiscovery(current.Context, client)
+	if err != nil {
+		return err
+	}
+	return prepare(current.Context, client, client.DaemonHost(), discovery)
 }
 
-func prepare(ctx context.Context, client *dockerclient.Client, manager string) error {
+func managerDiscovery(ctx context.Context, client *dockerclient.Client) (string, error) {
+	if endpoint := strings.TrimSpace(os.Getenv(discoveryEndpoint)); endpoint != "" {
+		host, _, err := net.SplitHostPort(endpoint)
+		if err != nil || !privateDiscoveryAddress(host) {
+			return "", fmt.Errorf("%s must be a private IPv4 address and port", discoveryEndpoint)
+		}
+		return endpoint, nil
+	}
+	info, err := client.Info(ctx)
+	if err != nil {
+		return "", fmt.Errorf("inspect Swarm manager for DNS discovery: %w", err)
+	}
+	if address := strings.TrimSpace(info.Swarm.NodeAddr); privateDiscoveryAddress(address) {
+		return net.JoinHostPort(address, discoveryPort), nil
+	}
+	// A single-node installation advertises loopback. Its bridge gateway is
+	// reachable from the vectors without opening a listener on the public NIC.
+	if info.Swarm.Nodes == 1 {
+		bridge, err := client.NetworkInspect(ctx, "docker_gwbridge", types.NetworkInspectOptions{})
+		if err != nil {
+			return "", fmt.Errorf("inspect Swarm bridge for DNS discovery: %w", err)
+		}
+		for _, config := range bridge.IPAM.Config {
+			if privateDiscoveryAddress(config.Gateway) {
+				return net.JoinHostPort(config.Gateway, discoveryPort), nil
+			}
+		}
+	}
+	return "", fmt.Errorf("Swarm manager has no private DNS discovery address; set %s", discoveryEndpoint)
+}
+
+func privateDiscoveryAddress(host string) bool {
+	address, err := netip.ParseAddr(host)
+	return err == nil && address.Is4() && address.IsPrivate()
+}
+
+func prepare(ctx context.Context, client *dockerclient.Client, manager, discovery string) error {
 	manager = strings.TrimSpace(manager)
 	if manager == "" {
 		return fmt.Errorf("vector has no Docker manager endpoint")
@@ -58,7 +103,7 @@ func prepare(ctx context.Context, client *dockerclient.Client, manager string) e
 	if err := directories(ctx, client, image); err != nil {
 		return err
 	}
-	return agent(ctx, client, image, manager)
+	return agent(ctx, client, image, manager, discovery)
 }
 
 func populate(ctx context.Context, client *dockerclient.Client, image string) error {
@@ -124,7 +169,7 @@ func directories(ctx context.Context, client *dockerclient.Client, image string)
 	return nil
 }
 
-func agent(ctx context.Context, client *dockerclient.Client, image, manager string) error {
+func agent(ctx context.Context, client *dockerclient.Client, image, manager, discovery string) error {
 	address := ""
 	if client.DaemonHost() == "unix://"+docker.SOCKET {
 		address = "127.0.6.53"
@@ -133,7 +178,8 @@ func agent(ctx context.Context, client *dockerclient.Client, image, manager stri
 	if current, err := client.ContainerInspect(ctx, hostOverlayName); err == nil {
 		if current.State != nil && current.State.Running && current.Config != nil && current.Config.Image == image &&
 			environment(current.Config.Env, "MICROSTACKS_SWARM_ENDPOINT") == manager &&
-			environment(current.Config.Env, dnsBind) == address {
+			environment(current.Config.Env, dnsBind) == address &&
+			environment(current.Config.Env, discoveryEndpoint) == discovery {
 			return nil
 		}
 		if current.Config == nil || current.Config.Labels["com.microstacks.managed"] != "true" {
@@ -155,6 +201,9 @@ func agent(ctx context.Context, client *dockerclient.Client, image, manager stri
 	}
 	if address != "" {
 		config.Env = append(config.Env, dnsBind+"="+address)
+	}
+	if discovery != "" {
+		config.Env = append(config.Env, discoveryEndpoint+"="+discovery)
 	}
 	host := &container.HostConfig{
 		Privileged:   true,

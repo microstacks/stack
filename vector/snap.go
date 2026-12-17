@@ -17,6 +17,7 @@ import (
 	swarmtypes "github.com/docker/docker/api/types/swarm"
 	dockerclient "github.com/docker/docker/client"
 	"github.com/microstacks/stack/block"
+	"github.com/microstacks/stack/docker"
 )
 
 type Placement struct {
@@ -53,11 +54,21 @@ func (current Placement) Snap() error {
 	if closeTarget {
 		defer target.Close()
 	}
-	if err := prepare(current.Context, target, swarm(selected[0].Service)); err != nil {
-		return fmt.Errorf("prepare Swarm node %s: %w", node.Description.Hostname, err)
+	discovery, err := managerDiscovery(current.Context, current.Manager)
+	if err != nil {
+		return err
+	}
+	// Start discovery even if the router is staged and no vector runs on the manager.
+	if err := prepare(current.Context, current.Manager, "unix://"+docker.SOCKET, discovery); err != nil {
+		return fmt.Errorf("prepare Swarm discovery manager: %w", err)
+	}
+	if closeTarget {
+		if err := prepare(current.Context, target, swarm(selected[0].Service), ""); err != nil {
+			return fmt.Errorf("prepare Swarm node %s: %w", node.Description.Hostname, err)
+		}
 	}
 	for _, vector := range selected {
-		if _, err := vector.place(target, node.ID, ""); err != nil {
+		if _, err := vector.place(target, node.ID, "", discovery); err != nil {
 			return err
 		}
 		fmt.Printf("Vector snapped: %s -> %s\n", VectorAddress(vector.Map, vector.Path, vector.Type, vector.Index), node.ID)
@@ -117,10 +128,17 @@ func (current Instance) Snap(properties ...Property) (Vector, error) {
 	if err != nil {
 		return nil, err
 	}
-	return current.place(current.client, target.ID, "", properties...)
+	discovery, err := managerDiscovery(ctx, current.client)
+	if err != nil {
+		return nil, err
+	}
+	if err := prepare(ctx, current.client, "unix://"+docker.SOCKET, discovery); err != nil {
+		return nil, err
+	}
+	return current.place(current.client, target.ID, "", discovery, properties...)
 }
 
-func (current Instance) place(target *dockerclient.Client, node string, edge string, properties ...Property) (Vector, error) {
+func (current Instance) place(target *dockerclient.Client, node, edge, discovery string, properties ...Property) (Vector, error) {
 	ctx := current.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -144,8 +162,11 @@ func (current Instance) place(target *dockerclient.Client, node string, edge str
 	if service.Spec.TaskTemplate.Placement == nil {
 		service.Spec.TaskTemplate.Placement = &swarmtypes.Placement{}
 	}
-	if edge != "" && service.Spec.TaskTemplate.ContainerSpec != nil {
-		service.Spec.TaskTemplate.ContainerSpec.Env = setEnv(service.Spec.TaskTemplate.ContainerSpec.Env, "MICROSTACKS_EDGE_ADDRESS", edge)
+	if container := service.Spec.TaskTemplate.ContainerSpec; container != nil {
+		container.Env = setEnv(container.Env, discoveryEndpoint, discovery)
+		if edge != "" {
+			container.Env = setEnv(container.Env, "MICROSTACKS_EDGE_ADDRESS", edge)
+		}
 	}
 	service.Spec.TaskTemplate.Placement.Constraints = []string{"node.id==" + node}
 	replicas := uint64(1)

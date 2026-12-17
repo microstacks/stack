@@ -75,6 +75,10 @@ func Upgrade(ctx context.Context, client *dockerclient.Client, sources *Catalog,
 			desired.Mode = running.Spec.Mode
 			desired.TaskTemplate.Placement = running.Spec.TaskTemplate.Placement
 			desired.TaskTemplate.ForceUpdate = running.Spec.TaskTemplate.ForceUpdate + 1
+			if endpoint := envValue(running.Spec.TaskTemplate.ContainerSpec, discoveryEndpoint); endpoint != "" &&
+				desired.TaskTemplate.ContainerSpec != nil {
+				desired.TaskTemplate.ContainerSpec.Env = setEnv(desired.TaskTemplate.ContainerSpec.Env, discoveryEndpoint, endpoint)
+			}
 			if _, err := client.ServiceUpdate(ctx, running.ID, running.Version, desired, types.ServiceUpdateOptions{}); err != nil {
 				return fmt.Errorf("upgrade %s: %w", address, err)
 			}
