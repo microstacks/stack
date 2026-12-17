@@ -68,7 +68,7 @@ func (current Placement) Snap() error {
 		}
 	}
 	for _, vector := range selected {
-		if _, err := vector.place(target, node.ID, "", discovery); err != nil {
+		if _, err := vector.place(target, node.ID, discovery); err != nil {
 			return err
 		}
 		fmt.Printf("Vector snapped: %s -> %s\n", VectorAddress(vector.Map, vector.Path, vector.Type, vector.Index), node.ID)
@@ -135,10 +135,10 @@ func (current Instance) Snap(properties ...Property) (Vector, error) {
 	if err := prepare(ctx, current.client, "unix://"+docker.SOCKET, discovery); err != nil {
 		return nil, err
 	}
-	return current.place(current.client, target.ID, "", discovery, properties...)
+	return current.place(current.client, target.ID, discovery, properties...)
 }
 
-func (current Instance) place(target *dockerclient.Client, node, edge, discovery string, properties ...Property) (Vector, error) {
+func (current Instance) place(target *dockerclient.Client, node, discovery string, properties ...Property) (Vector, error) {
 	ctx := current.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -162,12 +162,7 @@ func (current Instance) place(target *dockerclient.Client, node, edge, discovery
 	if service.Spec.TaskTemplate.Placement == nil {
 		service.Spec.TaskTemplate.Placement = &swarmtypes.Placement{}
 	}
-	if container := service.Spec.TaskTemplate.ContainerSpec; container != nil {
-		container.Env = setEnv(container.Env, discoveryEndpoint, discovery)
-		if edge != "" {
-			container.Env = setEnv(container.Env, "MICROSTACKS_EDGE_ADDRESS", edge)
-		}
-	}
+	setManagerDNS(service.Spec.TaskTemplate.ContainerSpec, discovery)
 	service.Spec.TaskTemplate.Placement.Constraints = []string{"node.id==" + node}
 	replicas := uint64(1)
 	service.Spec.Mode.Replicated = &swarmtypes.ReplicatedService{Replicas: &replicas}

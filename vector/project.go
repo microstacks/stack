@@ -66,6 +66,7 @@ func (model Model) Project() ([]Projection, error) {
 		desired.Mode = vector.Service.Spec.Mode
 		desired.TaskTemplate.Placement = vector.Service.Spec.TaskTemplate.Placement
 		desired.TaskTemplate.ForceUpdate = vector.Service.Spec.TaskTemplate.ForceUpdate
+		preserveManagerDNS(desired.TaskTemplate.ContainerSpec, vector.Service.Spec.TaskTemplate.ContainerSpec)
 		result = append(result, Projection{
 			Address: VectorAddress(vector.Map, vector.Path, vector.Type, vector.Index),
 			Source:  source,

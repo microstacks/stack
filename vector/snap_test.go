@@ -21,6 +21,28 @@ import (
 	"github.com/docker/docker/errdefs"
 )
 
+func TestManagerDNSIsPreservedWhenProjectingARunningVector(t *testing.T) {
+	running := &swarmtypes.ContainerSpec{
+		Env:       []string{"DNS=127.0.0.1", "INSTANCE=1"},
+		DNSConfig: &swarmtypes.DNSConfig{Nameservers: []string{"127.0.0.1"}, Search: []string{"example.net"}},
+	}
+	setManagerDNS(running, "10.0.0.4")
+	if got := envValue(running, "DNS"); got != "10.0.0.4" {
+		t.Fatalf("Overlay resolver = %q", got)
+	}
+	if len(running.DNSConfig.Nameservers) != 1 || running.DNSConfig.Nameservers[0] != "10.0.0.4" {
+		t.Fatalf("Docker resolvers = %v", running.DNSConfig.Nameservers)
+	}
+	if len(running.DNSConfig.Search) != 1 || running.DNSConfig.Search[0] != "example.net" {
+		t.Fatalf("DNS search settings were lost: %v", running.DNSConfig.Search)
+	}
+	desired := &swarmtypes.ContainerSpec{Env: []string{"DNS=127.0.0.1", "INSTANCE=1"}}
+	preserveManagerDNS(desired, running)
+	if got := envValue(desired, "DNS"); got != "10.0.0.4" || desired.DNSConfig.Nameservers[0] != got {
+		t.Fatalf("projected resolver: Docker=%v Overlay=%q", desired.DNSConfig, got)
+	}
+}
+
 func TestEnsurePullsCachedImage(t *testing.T) {
 	client := &registry{cached: true, stream: "{\"status\":\"Already exists\",\"id\":\"layer\"}\n"}
 	printed := capture(t, func() {

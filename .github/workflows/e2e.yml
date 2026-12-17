@@ -19,4 +19,4 @@ jobs:
   test:
     uses: microstacks/shell/.github/workflows/e2e.yml@main
     with:
-      overlay-image: microstacks/overlay@sha256:94ab146af62c1e611f3c24ab89121cb615d73970d521fe4ca10886d56faac9a7
+      overlay-image: microstacks/overlay@sha256:94a1e4094b44b918644f8fe00d7f762b9777ea3eb3f21e0e1d7c1d44a09020c5
