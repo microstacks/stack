@@ -43,6 +43,28 @@ func TestManagerDNSIsPreservedWhenProjectingARunningVector(t *testing.T) {
 	}
 }
 
+func TestHostnameDNSUsesOnlyLocalBridgeInVectorSpec(t *testing.T) {
+	config := overlayDNS{name: "manager.example.test", bridge: "172.18.0.1", manager: "172.18.0.1"}
+	worker := overlayDNS{name: config.name, bridge: "172.20.0.1", bootstrap: "10.0.0.53"}
+	spec := &swarmtypes.ContainerSpec{}
+	setManagerDNS(spec, worker.resolver())
+	if spec.DNSConfig.Nameservers[0] != "172.20.0.1" || envValue(spec, "DNS") != "172.20.0.1" {
+		t.Fatalf("worker vector resolver = %#v", spec)
+	}
+	values := worker.environment()
+	if values[dnsNameEnv] != config.name || values[managerDNSEnv] != "" || config.resolver() != "172.18.0.1" {
+		t.Fatalf("wrong manager and worker DNS configuration: %#v, %#v", config, worker)
+	}
+	for _, invalid := range []string{"8.8.8.8", "::1", "single-label", "host:53", "bad-.example.test"} {
+		if resolverName(invalid) {
+			t.Errorf("accepted invalid manager hostname %q", invalid)
+		}
+	}
+	if !resolverName("Manager.Example.Test.") {
+		t.Fatal("rejected a valid manager hostname")
+	}
+}
+
 func TestEnsurePullsCachedImage(t *testing.T) {
 	client := &registry{cached: true, stream: "{\"status\":\"Already exists\",\"id\":\"layer\"}\n"}
 	printed := capture(t, func() {

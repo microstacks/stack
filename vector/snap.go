@@ -54,7 +54,7 @@ func (current Placement) Snap() error {
 	if closeTarget {
 		defer target.Close()
 	}
-	discovery, err := managerDiscovery(current.Context, current.Manager)
+	discovery, err := managerDNS(current.Context, current.Manager)
 	if err != nil {
 		return err
 	}
@@ -62,13 +62,21 @@ func (current Placement) Snap() error {
 	if err := prepare(current.Context, current.Manager, "unix://"+docker.SOCKET, discovery); err != nil {
 		return fmt.Errorf("prepare Swarm discovery manager: %w", err)
 	}
+	resolver := discovery.resolver()
 	if closeTarget {
-		if err := prepare(current.Context, target, swarm(selected[0].Service), ""); err != nil {
+		worker, err := discovery.worker(current.Context, target)
+		if err != nil {
+			return err
+		}
+		if err := prepare(current.Context, target, swarm(selected[0].Service), worker); err != nil {
 			return fmt.Errorf("prepare Swarm node %s: %w", node.Description.Hostname, err)
+		}
+		if worker.bridge != "" {
+			resolver = worker.resolver()
 		}
 	}
 	for _, vector := range selected {
-		if _, err := vector.place(target, node.ID, discovery); err != nil {
+		if _, err := vector.place(target, node.ID, resolver); err != nil {
 			return err
 		}
 		fmt.Printf("Vector snapped: %s -> %s\n", VectorAddress(vector.Map, vector.Path, vector.Type, vector.Index), node.ID)
@@ -128,14 +136,14 @@ func (current Instance) Snap(properties ...Property) (Vector, error) {
 	if err != nil {
 		return nil, err
 	}
-	discovery, err := managerDiscovery(ctx, current.client)
+	discovery, err := managerDNS(ctx, current.client)
 	if err != nil {
 		return nil, err
 	}
 	if err := prepare(ctx, current.client, "unix://"+docker.SOCKET, discovery); err != nil {
 		return nil, err
 	}
-	return current.place(current.client, target.ID, discovery, properties...)
+	return current.place(current.client, target.ID, discovery.resolver(), properties...)
 }
 
 func (current Instance) place(target *dockerclient.Client, node, discovery string, properties ...Property) (Vector, error) {
