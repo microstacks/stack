@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	defaultOverlayImage = "microstacks/overlay@sha256:94a1e4094b44b918644f8fe00d7f762b9777ea3eb3f21e0e1d7c1d44a09020c5"
+	defaultOverlayImage = "microstacks/overlay@sha256:8156e4fbedee6960fc9aae62e952d2b540e692f2be056a1692b3409f5fed7f12"
 	hostOverlayName     = "microstacks-host-overlay"
 	dnsBind             = "MICROSTACKS_DNS_BIND_ADDRESS"
 	managerDNSEnv       = "MICROSTACKS_MANAGER_DNS"
@@ -60,8 +60,8 @@ func managerDiscovery(ctx context.Context, client *dockerclient.Client) (string,
 	if address := strings.TrimSpace(info.Swarm.NodeAddr); privateDiscoveryAddress(address) {
 		return address, nil
 	}
-	// A single-node installation advertises loopback. Its bridge gateway is
-	// reachable from the vectors without opening a listener on the public NIC.
+	// A single-node installation advertises loopback. Vectors need the
+	// bridge gateway as a reachable DNS destination instead.
 	if info.Swarm.Nodes == 1 {
 		bridge, err := client.NetworkInspect(ctx, "docker_gwbridge", types.NetworkInspectOptions{})
 		if err != nil {
@@ -193,9 +193,6 @@ func directories(ctx context.Context, client *dockerclient.Client, image string)
 
 func agent(ctx context.Context, client *dockerclient.Client, image, manager, discovery string) error {
 	address := ""
-	if discovery != "" {
-		address = "127.0.6.53"
-	}
 	if client.DaemonHost() == "unix://"+docker.SOCKET {
 		address = "127.0.6.53"
 		manager = client.DaemonHost()
