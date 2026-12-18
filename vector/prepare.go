@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/container"
@@ -134,16 +135,30 @@ func managerDiscovery(ctx context.Context, client *dockerclient.Client) (string,
 }
 
 func discoveryBridge(ctx context.Context, client *dockerclient.Client) (string, error) {
-	bridge, err := client.NetworkInspect(ctx, "docker_gwbridge", types.NetworkInspectOptions{})
-	if err != nil {
-		return "", fmt.Errorf("inspect Swarm bridge for DNS discovery: %w", err)
-	}
-	for _, config := range bridge.IPAM.Config {
-		if privateDiscoveryAddress(config.Gateway) {
-			return config.Gateway, nil
+	// Docker can finish Swarm initialization before creating its gateway bridge.
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	retry := time.NewTicker(250 * time.Millisecond)
+	defer retry.Stop()
+	for {
+		bridge, err := client.NetworkInspect(ctx, "docker_gwbridge", types.NetworkInspectOptions{})
+		if err == nil {
+			for _, config := range bridge.IPAM.Config {
+				if privateDiscoveryAddress(config.Gateway) {
+					return config.Gateway, nil
+				}
+			}
+			return "", fmt.Errorf("Swarm bridge has no private IPv4 gateway for DNS discovery")
+		}
+		if !dockerclient.IsErrNotFound(err) {
+			return "", fmt.Errorf("inspect Swarm bridge for DNS discovery: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			return "", fmt.Errorf("waiting for Docker to create docker_gwbridge for DNS discovery: %w", ctx.Err())
+		case <-retry.C:
 		}
 	}
-	return "", fmt.Errorf("Swarm bridge has no private IPv4 gateway for DNS discovery")
 }
 
 func (config overlayDNS) resolver() string {
