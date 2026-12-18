@@ -93,8 +93,8 @@ func TestVectorSpecStagesIndependentService(t *testing.T) {
 		t.Fatalf("%s = %q", AddressLabel, got)
 	}
 	mounts := spec.TaskTemplate.ContainerSpec.Mounts
-	if len(mounts) != 1 || mounts[0].Type != mount.TypeBind || mounts[0].Source != "/run/microstacks" || mounts[0].Target != "/run/microstacks-host" || !mounts[0].ReadOnly {
-		t.Fatalf("flow state mount = %#v", mounts)
+	if len(mounts) != 0 {
+		t.Fatalf("native vector should not mount host runtime state: %#v", mounts)
 	}
 	if got := envValue(spec.TaskTemplate.ContainerSpec, "DNS"); got != "127.0.0.1" {
 		t.Fatalf("DNS = %q", got)
@@ -116,6 +116,24 @@ func TestVectorSpecStagesIndependentService(t *testing.T) {
 		if got := envValue(container, "MICROSTACKS_ROUTER_DNS"); got != "" {
 			t.Fatalf("workload still uses router DNS: %q", got)
 		}
+	}
+}
+
+func TestHostEdgeMounts(t *testing.T) {
+	data := mount.Mount{Type: mount.TypeVolume, Source: "data", Target: "/data"}
+	withEdge := hostEdgeMounts([]mount.Mount{data}, true)
+	if len(withEdge) != 2 || withEdge[1].Type != mount.TypeBind || withEdge[1].Source != "/run/microstacks" ||
+		withEdge[1].Target != "/run/microstacks-host" || !withEdge[1].ReadOnly {
+		t.Fatalf("Windows router mounts = %#v", withEdge)
+	}
+	if got := hostEdgeMounts(withEdge, true); len(got) != 2 {
+		t.Fatalf("duplicated Windows edge mount: %#v", got)
+	}
+	if got := hostEdgeMounts(withEdge, false); len(got) != 1 || got[0].Source != data.Source {
+		t.Fatalf("expected only the app data mount, got %#v", got)
+	}
+	if withEdge[1].Target != "/run/microstacks-host" {
+		t.Fatal("removing the mount modified the source spec")
 	}
 }
 

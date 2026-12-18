@@ -163,6 +163,8 @@ func (current Instance) place(target *dockerclient.Client, node, discovery strin
 		service.Spec.TaskTemplate.Placement = &swarmtypes.Placement{}
 	}
 	setManagerDNS(service.Spec.TaskTemplate.ContainerSpec, discovery)
+	spec := service.Spec.TaskTemplate.ContainerSpec
+	spec.Mounts = hostEdgeMounts(spec.Mounts, gateway(current.Type) && !linked(service.Spec.Labels) && windowsEdge(target))
 	service.Spec.TaskTemplate.Placement.Constraints = []string{"node.id==" + node}
 	replicas := uint64(1)
 	service.Spec.Mode.Replicated = &swarmtypes.ReplicatedService{Replicas: &replicas}

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/docker/docker/api/types"
@@ -120,9 +121,6 @@ func prepare(ctx context.Context, client *dockerclient.Client, manager, discover
 	if err := populate(ctx, client, image); err != nil {
 		return err
 	}
-	if err := directories(ctx, client, image); err != nil {
-		return err
-	}
 	return agent(ctx, client, image, manager, discovery)
 }
 
@@ -160,37 +158,6 @@ func populate(ctx context.Context, client *dockerclient.Client, image string) er
 	return nil
 }
 
-func directories(ctx context.Context, client *dockerclient.Client, image string) error {
-	config := &container.Config{
-		Image:      image,
-		Entrypoint: strslice.StrSlice{"sh", "-c"},
-		Cmd:        strslice.StrSlice{"mkdir -p /host/run/microstacks"},
-	}
-	host := &container.HostConfig{
-		AutoRemove: true,
-		Mounts:     []mount.Mount{{Type: mount.TypeBind, Source: "/run", Target: "/host/run"}},
-	}
-	created, err := client.ContainerCreate(ctx, config, host, nil, nil, "")
-	if err != nil {
-		return fmt.Errorf("create host directory bootstrap: %w", err)
-	}
-	if err := client.ContainerStart(ctx, created.ID, container.StartOptions{}); err != nil {
-		return fmt.Errorf("start host directory bootstrap: %w", err)
-	}
-	status, failures := client.ContainerWait(ctx, created.ID, container.WaitConditionNotRunning)
-	select {
-	case err := <-failures:
-		if err != nil {
-			return fmt.Errorf("wait for host directory bootstrap: %w", err)
-		}
-	case result := <-status:
-		if result.StatusCode != 0 {
-			return fmt.Errorf("host directory bootstrap exited with status %d", result.StatusCode)
-		}
-	}
-	return nil
-}
-
 func agent(ctx context.Context, client *dockerclient.Client, image, manager, discovery string) error {
 	address := ""
 	if client.DaemonHost() == "unix://"+docker.SOCKET {
@@ -201,7 +168,10 @@ func agent(ctx context.Context, client *dockerclient.Client, image, manager, dis
 		if current.State != nil && current.State.Running && current.Config != nil && current.Config.Image == image &&
 			environment(current.Config.Env, "MICROSTACKS_SWARM_ENDPOINT") == manager &&
 			environment(current.Config.Env, dnsBind) == address &&
-			environment(current.Config.Env, managerDNSEnv) == discovery {
+			environment(current.Config.Env, managerDNSEnv) == discovery &&
+			!slices.ContainsFunc(current.Mounts, func(item types.MountPoint) bool {
+				return item.Type == mount.TypeBind && item.Destination == runtimeDirectory
+			}) {
 			return nil
 		}
 		if current.Config == nil || current.Config.Labels["com.microstacks.managed"] != "true" {
@@ -237,7 +207,6 @@ func agent(ctx context.Context, client *dockerclient.Client, image, manager, dis
 		},
 		Mounts: []mount.Mount{
 			{Type: mount.TypeVolume, Source: docker.OVERLAYVOLUME, Target: docker.OVERLAYDIR},
-			{Type: mount.TypeBind, Source: "/run/microstacks", Target: "/run/microstacks"},
 			{Type: mount.TypeBind, Source: "/sys/fs/bpf", Target: "/sys/fs/bpf"},
 			{Type: mount.TypeBind, Source: "/var/run/docker.sock", Target: "/var/run/docker.sock"},
 		},

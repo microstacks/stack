@@ -16,6 +16,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -503,12 +504,7 @@ func (mapping Map) Spec(source swarmtypes.Service, options ...Option) swarmtypes
 			}
 			container.Env = setEnv(container.Env, "com.microstacks.path", source.Spec.Labels[block.PATH])
 			container.Env = setEnv(container.Env, AddressLabel, address)
-			container.Mounts = append(container.Mounts, mount.Mount{
-				Type:     mount.TypeBind,
-				Source:   "/run/microstacks",
-				Target:   "/run/microstacks-host",
-				ReadOnly: true,
-			})
+			container.Mounts = hostEdgeMounts(container.Mounts, router && windowsEdge(mapping.client))
 			if router {
 				container.Env = setEnv(container.Env, "com.microstacks.path", mapping.Name)
 			}
@@ -528,6 +524,36 @@ func (mapping Map) Spec(source swarmtypes.Service, options ...Option) swarmtypes
 	replicas := uint64(0)
 	spec.Mode = swarmtypes.ServiceMode{Replicated: &swarmtypes.ReplicatedService{Replicas: &replicas}}
 	return spec
+}
+
+const runtimeDirectory = "/run/microstacks"
+
+func windowsEdge(client *dockerclient.Client) bool {
+	if client == nil || client.DaemonHost() != "unix://"+docker.SOCKET {
+		return false
+	}
+	// The Windows Sandbox creates this marker before starting Docker.
+	_, err := os.Stat(runtimeDirectory + "/windows-edge")
+	return err == nil
+}
+
+func hostEdgeMounts(mounts []mount.Mount, windowsRouter bool) []mount.Mount {
+	const target = "/run/microstacks-host"
+	managed := func(item mount.Mount) bool {
+		return item.Type == mount.TypeBind && item.Source == runtimeDirectory && item.Target == target && item.ReadOnly
+	}
+	if hasMount := slices.ContainsFunc(mounts, managed); hasMount {
+		if windowsRouter {
+			return mounts
+		}
+		return slices.DeleteFunc(slices.Clone(mounts), managed)
+	}
+	if !windowsRouter {
+		return mounts
+	}
+	return append(slices.Clone(mounts), mount.Mount{
+		Type: mount.TypeBind, Source: runtimeDirectory, Target: target, ReadOnly: true,
+	})
 }
 
 func (mapping Map) name(source swarmtypes.Service, index int) string {
