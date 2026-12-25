@@ -92,13 +92,7 @@ func (cluster swarm) Spec(instance block.Block) (swarmtypes.ServiceSpec, error) 
 	envs = environment(envs, block.MODE, labels[block.MODE])
 
 	// Build mounts
-	mounts := []mount.Mount{
-		{
-			Type:   mount.TypeVolume,
-			Source: OVERLAYVOLUME,
-			Target: OVERLAYDIR,
-		},
-	}
+	mounts := []mount.Mount{OverlayReadOnlyMount(OVERLAYDIR)}
 	for _, volume := range config.Volumes {
 		mountType := mount.Type(volume.Type)
 		if mountType == "" {
@@ -109,10 +103,15 @@ func (cluster swarm) Spec(instance block.Block) (swarmtypes.ServiceSpec, error) 
 				mountType = mount.TypeVolume
 			}
 		}
+		if mountType == mount.TypeVolume && volume.Source == OVERLAYVOLUME {
+			mounts = append(mounts, OverlayReadOnlyMount(volume.Target))
+			continue
+		}
 		mounts = append(mounts, mount.Mount{
-			Type:   mountType,
-			Source: volume.Source,
-			Target: volume.Target,
+			Type:     mountType,
+			Source:   volume.Source,
+			Target:   volume.Target,
+			ReadOnly: volume.ReadOnly,
 		})
 	}
 	if config.Type == block.GATEWAY && !mounted(mounts, SOCKET) {

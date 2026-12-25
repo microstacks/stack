@@ -325,7 +325,7 @@ func agent(ctx context.Context, client *dockerclient.Client, image, manager stri
 			Name: container.RestartPolicyUnlessStopped,
 		},
 		Mounts: []mount.Mount{
-			{Type: mount.TypeVolume, Source: docker.OVERLAYVOLUME, Target: docker.OVERLAYDIR},
+			docker.OverlayReadOnlyMount(docker.OVERLAYDIR),
 			{Type: mount.TypeBind, Source: "/sys/fs/bpf", Target: "/sys/fs/bpf"},
 			{Type: mount.TypeBind, Source: "/var/run/docker.sock", Target: "/var/run/docker.sock"},
 		},

@@ -23,9 +23,10 @@ var Mount = struct {
 
 // Volume represents a mounted volume
 type Volume struct {
-	Type   string
-	Source string
-	Target string
+	Type     string
+	Source   string
+	Target   string
+	ReadOnly bool `json:"readOnly,omitempty"`
 }
 
 func (volume Volume) String() string {
