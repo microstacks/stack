@@ -56,7 +56,7 @@ func Parse(value string) (Source, error) {
 		}
 		return Source{Type: Local, Value: value}, nil
 	}
-	if filepath.IsAbs(value) || strings.HasPrefix(value, "./") || strings.HasPrefix(value, "../") {
+	if value == "." || value == ".." || filepath.IsAbs(value) || strings.HasPrefix(value, "./") || strings.HasPrefix(value, "../") {
 		return Source{Type: Local, Value: value}, nil
 	}
 	if strings.Contains(value, "://") {
