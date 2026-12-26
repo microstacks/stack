@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   test:
-    uses: microstacks/shell/.github/workflows/e2e.yml@release/v0.7.0-alpha
+    uses: microstacks/shell/.github/workflows/e2e.yml@b2a8d49547375ed2bb144bb9387fad4d6283f2a2
     with:
-      shell-ref: release/v0.7.0-alpha
+      shell-ref: b2a8d49547375ed2bb144bb9387fad4d6283f2a2
       overlay-image: microstacks/overlay@sha256:5672bd1d45dbe1bff06c848483c555f9923952fdc691e6e566f2abdbaef943bd
