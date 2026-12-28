@@ -136,10 +136,18 @@ func (api github) resolve(repository reference) (commit, error) {
 	return selected, nil
 }
 
-func (api github) read(repository reference, name string) (Stack, error) {
-	selected, err := api.resolve(repository)
+func (api github) read(repository reference, name string, remote linkResolver) (Stack, error) {
+	files, err := api.snapshot(repository)
 	if err != nil {
 		return Stack{}, err
+	}
+	return prepare(files, files.repository.location(), name, remote)
+}
+
+func (api github) snapshot(repository reference) (snapshot, error) {
+	selected, err := api.resolve(repository)
+	if err != nil {
+		return snapshot{}, err
 	}
 	repository.revision = strings.ToLower(selected.SHA)
 	var tree struct {
@@ -151,10 +159,10 @@ func (api github) read(repository reference, name string) (Stack, error) {
 		} `json:"tree"`
 	}
 	if err := api.json(repository.path()+"/git/trees/"+selected.Commit.Tree.SHA+"?recursive=1", &tree); err != nil {
-		return Stack{}, err
+		return snapshot{}, err
 	}
 	if tree.Truncated {
-		return Stack{}, fmt.Errorf("GitHub repository tree is too large to list completely")
+		return snapshot{}, fmt.Errorf("GitHub repository tree is too large to list completely")
 	}
 	files := snapshot{
 		api: api, repository: repository,
@@ -171,7 +179,7 @@ func (api github) read(repository reference, name string) (Stack, error) {
 			files.directories[parent] = append(files.directories[parent], path.Base(folder))
 		}
 	}
-	return prepare(files, repository.location(), name)
+	return files, nil
 }
 
 type snapshot struct {

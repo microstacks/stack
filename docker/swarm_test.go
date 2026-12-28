@@ -83,6 +83,54 @@ func TestSwarmEntrypoint(t *testing.T) {
 	}
 }
 
+func TestSwarmReadOnlyVolume(t *testing.T) {
+	instance := block.New(block.Image{Name: "caddy", Version: "2"}, block.Kind(block.GATEWAY), block.Path("/router"))
+	instance, err := (block.Volume{Source: "microstacks-local-tls", Target: "/run/microstacks/tls", ReadOnly: true}).Apply(instance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := (Docker{}).Spec(instance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mounts := spec.TaskTemplate.ContainerSpec.Mounts
+	if shared := mounts[0]; shared.Source != OVERLAYVOLUME || !shared.ReadOnly ||
+		shared.VolumeOptions == nil || !shared.VolumeOptions.NoCopy {
+		t.Fatalf("shared Overlay mount = %#v, want read-only without copy-up", shared)
+	}
+	got := mounts[1]
+	if got.Source != "microstacks-local-tls" || got.Target != "/run/microstacks/tls" || !got.ReadOnly {
+		t.Fatalf("Caddy TLS mount = %#v", got)
+	}
+}
+
+func TestSwarmKeepsOverlayReadOnlyAtAlternateMountPath(t *testing.T) {
+	instance := block.New(block.Image{Name: "nginx", Version: "alpine"}, block.Kind(block.COMPONENT), block.Path("/app"))
+	instance, err := block.Spec(
+		block.Volume{Source: OVERLAYVOLUME, Target: "/runtime"},
+		block.Volume{Source: "app-data", Target: "/data"},
+	).Apply(instance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := (Docker{}).Spec(instance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mounts := spec.TaskTemplate.ContainerSpec.Mounts
+	if len(mounts) != 3 {
+		t.Fatalf("mounts = %#v", mounts)
+	}
+	for _, shared := range mounts[:2] {
+		if shared.Source != OVERLAYVOLUME || !shared.ReadOnly || shared.VolumeOptions == nil || !shared.VolumeOptions.NoCopy {
+			t.Fatalf("shared Overlay mount = %#v, want read-only without copy-up", shared)
+		}
+	}
+	if data := mounts[2]; data.Source != "app-data" || data.ReadOnly {
+		t.Fatalf("application data mount = %#v, want writable app-data volume", data)
+	}
+}
+
 func TestSwarmEndpoints(t *testing.T) {
 	for _, sample := range []struct {
 		name     string

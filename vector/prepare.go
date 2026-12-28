@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	defaultOverlayImage = "microstacks/overlay@sha256:5672bd1d45dbe1bff06c848483c555f9923952fdc691e6e566f2abdbaef943bd"
+	defaultOverlayImage = "microstacks/overlay@sha256:a3d1eb03b347d2b86d87a143a30879ff71f82d1e0a727af1a3c0ccb6caad819a"
 	hostOverlayName     = "microstacks-host-overlay"
 	dnsBind             = "MICROSTACKS_DNS_BIND_ADDRESS"
 	managerDNSEnv       = "MICROSTACKS_MANAGER_DNS"
@@ -325,7 +325,7 @@ func agent(ctx context.Context, client *dockerclient.Client, image, manager stri
 			Name: container.RestartPolicyUnlessStopped,
 		},
 		Mounts: []mount.Mount{
-			{Type: mount.TypeVolume, Source: docker.OVERLAYVOLUME, Target: docker.OVERLAYDIR},
+			docker.OverlayReadOnlyMount(docker.OVERLAYDIR),
 			{Type: mount.TypeBind, Source: "/sys/fs/bpf", Target: "/sys/fs/bpf"},
 			{Type: mount.TypeBind, Source: "/var/run/docker.sock", Target: "/var/run/docker.sock"},
 		},

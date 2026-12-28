@@ -22,7 +22,6 @@ import (
 	"github.com/microstacks/stack/block"
 	"github.com/microstacks/stack/component"
 	stackdocker "github.com/microstacks/stack/docker"
-	links "github.com/microstacks/stack/link"
 	"github.com/microstacks/stack/pack"
 	"github.com/microstacks/stack/service"
 	"github.com/microstacks/stack/source"
@@ -132,6 +131,18 @@ func open(directory string) (*Repository, error) {
 		return nil, err
 	}
 	files := map[string]map[string]pack.File{}
+	if _, err := os.Stat(filepath.Join(root, pack.Stack)); err == nil {
+		name := filepath.Base(root)
+		current, manifests, err := build(root, name)
+		if err != nil {
+			return nil, err
+		}
+		repository.Stacks[name], files[name] = current, manifests
+		// Edit this checkout as a single stack, not a collection of its children.
+		return repository, compile(current, manifests, publicLink(githubAPI, stackHubAPI))
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -147,8 +158,11 @@ func open(directory string) (*Repository, error) {
 		repository.Stacks[entry.Name()] = current
 		files[entry.Name()] = manifests
 	}
-	if err := connect(repository.Stacks, files); err != nil {
-		return nil, err
+	remote := publicLink(githubAPI, stackHubAPI)
+	for _, name := range repository.Domains() {
+		if err := compile(repository.Stacks[name], files[name], remote); err != nil {
+			return nil, err
+		}
 	}
 	return repository, nil
 }
@@ -194,11 +208,11 @@ func (repository *Repository) Expose(name string, templates ...block.Template) (
 	}
 	file := pack.Encode(target)
 	file.Type = block.GATEWAY
-	file.Link = target.Domain()
-	specs := file.Templates()
-	if reference := probe.Inspect().Labels[source.Label]; reference != "" {
-		specs = append(specs, block.Label{Key: source.Label, Value: reference})
+	address := probe.Inspect().Labels[source.Label]
+	if !strings.HasPrefix(address, "https://") {
+		return nil, fmt.Errorf("exposing another stack requires a public HTTPS URL")
 	}
+	specs := append(file.Templates(), block.Label{Key: source.Label, Value: address})
 	current, err := repository.Init(name, specs...)
 	if err != nil {
 		return nil, err
@@ -242,31 +256,15 @@ func (repository *Repository) Resolve(address string) (block.Block, error) {
 	return root.Locate(path)
 }
 
-// Lookup resolves an internal block or filesystem Block Stack reference.
+// Lookup resolves a block address or a public Block Stack URL.
 func (repository *Repository) Lookup(input source.Source, bases ...string) (block.Block, error) {
 	switch input.Type {
 	case source.Auto:
 		return repository.Resolve(input.Value)
 	case source.Remote:
-		return nil, fmt.Errorf("remote Block Stack references require StackHub support: %s", input.Value)
+		return publicLink(githubAPI, stackHubAPI)(input.Value)
 	case source.Local:
-		base := repository.Root
-		if len(bases) > 0 && bases[0] != "" {
-			base = bases[0]
-		}
-		location, err := input.Location(base)
-		if err != nil {
-			return nil, err
-		}
-		location, err = filepath.EvalSymlinks(location)
-		if err != nil {
-			return nil, fmt.Errorf("resolve Block Stack %s: %w", input.Value, err)
-		}
-		current, _, err := build(location, filepath.Base(location))
-		if err != nil {
-			return nil, fmt.Errorf("load Block Stack %s: %w", input.Value, err)
-		}
-		return domain{Block: current.Blocks[0], name: filepath.Base(location)}, nil
+		return nil, fmt.Errorf("links to other stacks require a public HTTPS URL: %s", input.Value)
 	default:
 		return nil, fmt.Errorf("source %s is not a Block Stack", input.Value)
 	}
@@ -291,7 +289,11 @@ func (repository *Repository) Commit(name string) error {
 	if err := os.MkdirAll(stack.Location, 0755); err != nil {
 		return err
 	}
-	if err := write(filepath.Join(stack.Location, pack.Stack), encode(stack.Blocks[0])); err != nil {
+	file, err := encode(stack.Blocks[0])
+	if err != nil {
+		return err
+	}
+	if err := write(filepath.Join(stack.Location, pack.Stack), file); err != nil {
 		return err
 	}
 	root, err := (Gateway{Block: stack.Blocks[0], repository: repository, name: name}).Root()
@@ -354,7 +356,10 @@ func persist(root string, current block.Block, blocks *[]block.Block) error {
 	if err := os.MkdirAll(folder, 0755); err != nil {
 		return err
 	}
-	file := encode(current)
+	file, err := encode(current)
+	if err != nil {
+		return err
+	}
 	if err := write(filepath.Join(folder, pack.Block), file); err != nil {
 		return err
 	}
@@ -371,17 +376,28 @@ func persist(root string, current block.Block, blocks *[]block.Block) error {
 	return nil
 }
 
-func encode(current block.Block) pack.File {
+func encode(current block.Block) (pack.File, error) {
 	file := pack.Encode(current)
+	delete(file.Labels, source.Label)
 	if current.Inspect().Link == nil {
-		return file
+		return file, nil
 	}
 	target := current.Inspect().Link
-	file.Link = target.Domain()
-	if target.Inspect().Type != block.GATEWAY && target.Inspect().Path != block.ROOT {
-		file.Link += target.Inspect().Path
+	if address := current.Inspect().Labels[source.Label]; strings.HasPrefix(address, "https://") {
+		file.Link = address
+	} else if current.Domain() == target.Domain() {
+		relative, err := filepath.Rel(filepath.FromSlash(linkFolder(current)), filepath.FromSlash(linkTarget(target)))
+		if err != nil {
+			return pack.File{}, err
+		}
+		file.Link = filepath.ToSlash(relative)
+		if !relativeLink(file.Link) {
+			file.Link = "./" + file.Link
+		}
+	} else {
+		return pack.File{}, fmt.Errorf("links to other stacks require a public HTTPS URL: %s", target.Domain())
 	}
-	return file
+	return file, nil
 }
 
 func write(name string, file pack.File) error {
@@ -441,7 +457,7 @@ func definition(api github, catalog stackHub, address string, names ...string) (
 		if len(names) == 1 && names[0] != "" {
 			name = names[0]
 		}
-		return api.read(repository, name)
+		return api.read(repository, name, publicLink(api, catalog))
 	}
 	location, err := filepath.Abs(address)
 	if err != nil {
@@ -451,16 +467,15 @@ func definition(api github, catalog stackHub, address string, names ...string) (
 	if len(names) == 1 && names[0] != "" {
 		name = names[0]
 	}
-	return prepare(filesystem(location), location, name)
+	return prepare(filesystem(location), location, name, publicLink(api, catalog))
 }
 
-func prepare(files contents, location, name string) (Stack, error) {
+func prepare(files contents, location, name string, remote linkResolver) (Stack, error) {
 	current, manifests, err := compose(files, location, name)
 	if err != nil {
 		return Stack{}, err
 	}
-	stacks := map[string]Stack{name: current}
-	if err := compile(stacks, name, manifests); err != nil {
+	if err := compile(current, manifests, remote); err != nil {
 		return Stack{}, err
 	}
 	return current, nil
@@ -484,132 +499,6 @@ func Load(directory string, name string, host string) (map[string]Stack, error) 
 		current.Services = append(current.Services, swarm.Service{ID: instance.Inspect().Hash, Spec: spec})
 	}
 	return map[string]Stack{current.Name: current}, nil
-}
-
-func compile(stacks map[string]Stack, name string, manifests map[string]pack.File) error {
-	current := stacks[name]
-	for _, instance := range current.Blocks {
-		path := instance.Inspect().Path
-		if instance.Inspect().Type == block.GATEWAY {
-			path = ""
-		}
-		file := manifests[path]
-		if file.Link == "" {
-			continue
-		}
-		target, err := resolve(stacks, file.Link)
-		if err != nil {
-			target = external(file.Link)
-		}
-		if _, err := links.Block(instance, target).Apply(instance); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func external(address string) block.Block {
-	name, _ := block.Parse(address)
-	hash := block.MD5(name)
-	target := block.New(
-		block.From("scratch"),
-		block.Path(hash),
-		block.Hash(hash),
-		block.Kind(block.GATEWAY),
-	)
-	return domain{Block: target, name: name}
-}
-
-func scan(location string, name string) (map[string]string, error) {
-	folders := map[string]string{name: location}
-	pending := []string{name}
-	for len(pending) > 0 {
-		current := pending[0]
-		pending = pending[1:]
-		folder := folders[current]
-		references, err := references(folder)
-		if err != nil {
-			return nil, err
-		}
-		for _, reference := range references {
-			input, err := source.Parse(reference)
-			if err != nil {
-				return nil, fmt.Errorf("invalid dependency reference %s: %w", reference, err)
-			}
-			dependency := ""
-			candidate := ""
-			switch input.Type {
-			case source.Auto:
-				dependency, _ = block.Parse(input.Value)
-				if dependency == current {
-					continue
-				}
-				candidate = filepath.Join(filepath.Dir(folder), dependency)
-			case source.Local:
-				candidate, err = input.Location(folder)
-				if err != nil {
-					return nil, err
-				}
-				candidate, err = filepath.EvalSymlinks(candidate)
-				if err != nil {
-					return nil, fmt.Errorf("resolve dependency %s: %w", reference, err)
-				}
-				dependency = filepath.Base(candidate)
-			case source.Remote:
-				return nil, fmt.Errorf("remote Block Stack references require StackHub support: %s", reference)
-			default:
-				return nil, fmt.Errorf("dependency %s is not a Block Stack", reference)
-			}
-			if existing, found := folders[dependency]; found {
-				if filepath.Clean(existing) != filepath.Clean(candidate) {
-					return nil, fmt.Errorf("dependency name %s refers to both %s and %s", dependency, existing, candidate)
-				}
-				continue
-			}
-			if _, err := os.Stat(filepath.Join(candidate, pack.Stack)); err != nil {
-				return nil, fmt.Errorf("dependency %s is unavailable at %s", dependency, candidate)
-			}
-			folders[dependency] = candidate
-			pending = append(pending, dependency)
-		}
-	}
-	return folders, nil
-}
-
-func references(folder string) ([]string, error) {
-	found := map[string]bool{}
-	err := filepath.WalkDir(folder, func(name string, entry os.DirEntry, failure error) error {
-		if failure != nil {
-			return failure
-		}
-		if entry.IsDir() || entry.Name() != pack.Block && entry.Name() != pack.Stack {
-			return nil
-		}
-		file, err := pack.Read(name)
-		if err != nil {
-			return err
-		}
-		if file.Link == "" {
-			return nil
-		}
-		reference := file.Link
-		if file.Labels[source.Label] != "" {
-			reference = file.Labels[source.Label]
-		}
-		if reference != "" {
-			found[reference] = true
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	var result []string
-	for name := range found {
-		result = append(result, name)
-	}
-	sort.Strings(result)
-	return result, nil
 }
 
 type contents interface {
@@ -646,6 +535,24 @@ func compose(files contents, location, name string) (Stack, map[string]pack.File
 	if err != nil {
 		return Stack{}, nil, fmt.Errorf("read router: %w", err)
 	}
+	routerBlock, err := gateway(router, name)
+	if err != nil {
+		return Stack{}, nil, err
+	}
+	current := Stack{Name: name, Location: location, Blocks: []block.Block{routerBlock}}
+	manifests := map[string]pack.File{"": router}
+	if err := seed(files, routerBlock, ".", manifests, &current.Blocks); err != nil {
+		return Stack{}, nil, err
+	}
+	for _, instance := range current.Blocks {
+		if _, err := (block.Label{Key: block.STACK, Value: routerBlock.Inspect().Hash}).Apply(instance); err != nil {
+			return Stack{}, nil, err
+		}
+	}
+	return current, manifests, nil
+}
+
+func gateway(router pack.File, name string) (block.Block, error) {
 	hash := block.MD5(name)
 	base := block.New(
 		block.From(router.Image.String()),
@@ -654,28 +561,18 @@ func compose(files contents, location, name string) (Stack, map[string]pack.File
 		block.Kind(block.GATEWAY),
 		block.Scale(0),
 	)
-	base, err = block.Spec(router.Templates()...).Apply(base)
+	base, err := block.Spec(router.Templates()...).Apply(base)
 	if err != nil {
-		return Stack{}, nil, err
+		return nil, err
 	}
 	base, err = block.Env{Key: "DOMAIN", Value: name}.Apply(base)
 	if err != nil {
-		return Stack{}, nil, err
+		return nil, err
 	}
 	routerBlock := domain{Block: base, name: name}
 	routerBlock.Block = block.Gateway(routerBlock)(routerBlock.Block)
 	routerBlock.Block, _ = block.Reflect{Self: routerBlock}.Apply(routerBlock.Block)
-	current := Stack{Name: name, Location: location, Blocks: []block.Block{routerBlock}}
-	manifests := map[string]pack.File{"": router}
-	if err := seed(files, routerBlock, ".", manifests, &current.Blocks); err != nil {
-		return Stack{}, nil, err
-	}
-	for _, instance := range current.Blocks {
-		if _, err := (block.Label{Key: block.STACK, Value: hash}).Apply(instance); err != nil {
-			return Stack{}, nil, err
-		}
-	}
-	return current, manifests, nil
+	return routerBlock, nil
 }
 
 func seed(files contents, parent block.Block, folder string, manifests map[string]pack.File, blocks *[]block.Block) error {
@@ -722,43 +619,6 @@ func seed(files contents, parent block.Block, folder string, manifests map[strin
 	return nil
 }
 
-func connect(stacks map[string]Stack, files map[string]map[string]pack.File) error {
-	repository := &Repository{Stacks: stacks}
-	for name, current := range stacks {
-		for _, instance := range current.Blocks {
-			path := instance.Inspect().Path
-			if instance.Inspect().Type == block.GATEWAY {
-				path = ""
-			}
-			file := files[name][path]
-			if file.Link == "" {
-				continue
-			}
-			reference := file.Link
-			if file.Labels[source.Label] != "" {
-				reference = file.Labels[source.Label]
-			}
-			input, err := source.Parse(reference)
-			if err != nil {
-				return fmt.Errorf("invalid Block Stack reference %s: %w", reference, err)
-			}
-			var target block.Block
-			if input.Type == source.Auto {
-				target, err = resolve(stacks, file.Link)
-			} else {
-				target, err = repository.Lookup(input, current.Location)
-			}
-			if err != nil {
-				return err
-			}
-			if _, err := links.Block(instance, target).Apply(instance); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
 func cast(base block.Block) block.Block {
 	switch base.Inspect().Type {
 	case block.COMPONENT:
@@ -768,21 +628,4 @@ func cast(base block.Block) block.Block {
 	default:
 		return base
 	}
-}
-
-func resolve(stacks map[string]Stack, address string) (block.Block, error) {
-	domain, path := block.Parse(address)
-	current, found := stacks[domain]
-	if !found {
-		return nil, fmt.Errorf("dependency %s is unavailable", domain)
-	}
-	if path == "" {
-		return current.Blocks[0], nil
-	}
-	for _, candidate := range current.Blocks {
-		if candidate.Inspect().Path == path {
-			return candidate, nil
-		}
-	}
-	return nil, fmt.Errorf("dependency %s is unavailable", address)
 }

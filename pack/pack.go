@@ -53,9 +53,10 @@ type Env struct {
 }
 
 type Volume struct {
-	Type   string `json:"type,omitempty"`
-	Source string `json:"source,omitempty"`
-	Target string `json:"target,omitempty"`
+	Type     string `json:"type,omitempty"`
+	Source   string `json:"source,omitempty"`
+	Target   string `json:"target,omitempty"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
 }
 
 type Endpoint struct {
@@ -102,7 +103,7 @@ func Encode(current block.Block) File {
 		file.Env = append(file.Env, Env{Key: entry.Key, Value: entry.Value})
 	}
 	for _, entry := range spec.Volumes {
-		file.Volumes = append(file.Volumes, Volume{Type: entry.Type, Source: entry.Source, Target: entry.Target})
+		file.Volumes = append(file.Volumes, Volume{Type: entry.Type, Source: entry.Source, Target: entry.Target, ReadOnly: entry.ReadOnly})
 	}
 	for _, entry := range spec.Endpoints {
 		file.Endpoints = append(file.Endpoints, Endpoint{Port: entry.Port, Protocol: entry.Protocol, Virtual: entry.Virtual})
@@ -146,7 +147,7 @@ func (file File) Templates() []block.Template {
 		result = append(result, block.Env{Key: env.Key, Value: env.Value})
 	}
 	for _, volume := range file.Volumes {
-		result = append(result, block.Volume{Type: volume.Type, Source: volume.Source, Target: volume.Target})
+		result = append(result, block.Volume{Type: volume.Type, Source: volume.Source, Target: volume.Target, ReadOnly: volume.ReadOnly})
 	}
 	for _, endpoint := range file.Endpoints {
 		result = append(result, block.Endpoint{Port: endpoint.Port, Protocol: endpoint.Protocol, Virtual: endpoint.Virtual})

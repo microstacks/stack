@@ -29,7 +29,7 @@ func TestGitHubReadsPinnedBlockStack(t *testing.T) {
 		".block":                 `{"version":1,"type":"component","name":"/","image":{"name":"wordpress","version":"7.0.2"}}`,
 		"mysql/.block":           `{"version":1,"type":"service","name":"mysql","image":{"name":"mysql","version":"9.7.1"}}`,
 		"dashboard/.block":       `{"version":1,"type":"component","name":"dashboard","image":{"name":"nginx","version":"alpine"}}`,
-		"dashboard/mysql/.block": `{"version":1,"type":"service","name":"mysql","image":{"name":"mysql","version":"9.7.1"},"link":"wordpress/mysql"}`,
+		"dashboard/mysql/.block": `{"version":1,"type":"service","name":"mysql","image":{"name":"mysql","version":"9.7.1"},"link":"../../mysql"}`,
 	}
 	var heads, pinned, fetched atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -86,7 +86,7 @@ func TestGitHubReadsPinnedBlockStack(t *testing.T) {
 	if first.Name != "wordpress" || first.Location != "https://github.com/user/wordpress?ref="+revision {
 		t.Fatalf("name = %q, location = %q", first.Name, first.Location)
 	}
-	reloaded, err := definition(api, stackHub{}, first.Location, first.Name)
+	reloaded, err := definition(api, stackHub{}, first.Location, "different-name")
 	if err != nil {
 		t.Fatal(err)
 	}
