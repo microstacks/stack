@@ -81,6 +81,31 @@ Both components can access the same MySQL instance through `127.0.0.1:3306` with
 
 Linking allows dependencies to be shared without duplicating their deployment or disturbing the structural hierarchy. Links must not introduce circular dependencies.
 
+#### Config Files
+
+On Docker Swarm, a `.block` or `.stack` can mount non-secret config files:
+
+```json
+"configs": [
+  {
+    "source": "./config/app.json",
+    "target": "/etc/app/config.json"
+  }
+]
+```
+
+The source is relative to the manifest and must stay inside the stack directory
+or repository. For a GitHub deployment, Stack fetches the file from the same
+commit as the manifest, without cloning the repository. Each file must be at most
+500 KiB. The target is an absolute file path in the container.
+
+Swarm mounts the config read-only before the task starts. Stack reuses identical
+content; changed content creates a new immutable config for the next deployment
+or upgrade. Configs are retained for reuse and rollback; unused versions labeled
+`com.microstacks.config=true` can be removed with `docker config rm`. Use a
+separate secret mechanism for passwords and tokens, and a writable volume for
+settings that an application needs to change at runtime.
+
 ### Router
 
 All internal communication within a Block Stack takes place through virtual addresses that are local to their respective addressing contexts. These addresses are not reachable from the external network.

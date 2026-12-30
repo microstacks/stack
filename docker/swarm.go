@@ -26,6 +26,10 @@ type swarm struct {
 func (cluster swarm) Spec(instance block.Block) (swarmtypes.ServiceSpec, error) {
 	config := instance.Inspect()
 	name := resource(instance)
+	configs, err := configReferences(config.Configs)
+	if err != nil {
+		return swarmtypes.ServiceSpec{}, err
+	}
 
 	// Build labels. Block identity remains deterministic, while runtime label
 	// keys that need uniqueness use the Docker service name.
@@ -200,6 +204,7 @@ func (cluster swarm) Spec(instance block.Block) (swarmtypes.ServiceSpec, error) 
 				Labels:      containerLabels,
 				Env:         envs,
 				Mounts:      mounts,
+				Configs:     configs,
 				Groups:      groups(config.Type),
 				Healthcheck: health,
 			},

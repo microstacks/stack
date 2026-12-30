@@ -27,6 +27,7 @@ type specs struct {
 	Args      []string          `json:"Args"`
 	Endpoints []Endpoint        `json:"Endpoints"`
 	Volumes   []Volume          `json:"Volumes"`
+	Configs   []FileConfig      `json:"Configs,omitempty"`
 	Envs      []Env             `json:"Envs"`
 	Health    Health            `json:"Health,omitempty"`
 	Labels    map[string]string `json:"Labels"`

@@ -146,7 +146,7 @@ func (current Scheduler) Stage(source hub.Stack, options ...Option) (Map, error)
 	for _, option := range options {
 		option(&settings)
 	}
-	projected, err := current.project(source)
+	projected, err := current.project(source, true)
 	if err != nil {
 		return Map{}, err
 	}
@@ -179,7 +179,7 @@ func (current Scheduler) Scale(target string, sources ...hub.Stack) error {
 	if len(sources) != 1 || strings.TrimSpace(sources[0].Name) == "" {
 		return fmt.Errorf("Block Stack is required")
 	}
-	projected, err := current.project(sources[0])
+	projected, err := current.project(sources[0], true)
 	if err != nil {
 		return err
 	}
@@ -191,7 +191,7 @@ func (current Scheduler) Project(mapping vector.Map, sources ...hub.Stack) ([]ve
 	if len(sources) != 1 || strings.TrimSpace(sources[0].Name) == "" {
 		return nil, fmt.Errorf("Block Stack is required")
 	}
-	projected, err := current.project(sources[0])
+	projected, err := current.project(sources[0], false)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +208,7 @@ func (current Scheduler) Upgrade(target string, sources ...hub.Stack) error {
 	if len(sources) != 1 || strings.TrimSpace(sources[0].Name) == "" {
 		return fmt.Errorf("Block Stack is required")
 	}
-	projected, err := current.project(sources[0])
+	projected, err := current.project(sources[0], true)
 	if err != nil {
 		return err
 	}
@@ -216,12 +216,17 @@ func (current Scheduler) Upgrade(target string, sources ...hub.Stack) error {
 	return vector.Upgrade(current.context, current.manager, &catalog, target)
 }
 
-func (current Scheduler) project(source hub.Stack) (vector.Stack, error) {
+func (current Scheduler) project(source hub.Stack, prepareConfigs bool) (vector.Stack, error) {
 	projected := vector.Stack{Location: source.Location}
 	for _, instance := range source.Blocks {
 		spec, err := current.projector.Spec(instance)
 		if err != nil {
 			return vector.Stack{}, err
+		}
+		if prepareConfigs {
+			if err := current.projector.PrepareConfigs(current.context, instance, &spec); err != nil {
+				return vector.Stack{}, err
+			}
 		}
 		projected.Blocks = append(projected.Blocks, swarmtypes.Service{
 			ID: instance.Inspect().Hash, Spec: spec,

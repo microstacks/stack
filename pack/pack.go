@@ -22,24 +22,25 @@ const (
 )
 
 type File struct {
-	Version         int               `json:"version"`
-	Type            string            `json:"type,omitempty"`
-	Name            string            `json:"name,omitempty"`
-	Path            string            `json:"path,omitempty"`
-	Hash            string            `json:"hash,omitempty"`
-	Github          string            `json:"github,omitempty"`
-	Image           Image             `json:"image"`
-	Command         []string          `json:"command,omitempty"`
-	Args            []string          `json:"args,omitempty"`
-	Env             []Env             `json:"env,omitempty"`
-	Volumes         []Volume          `json:"volumes,omitempty"`
-	Endpoints       []Endpoint        `json:"endpoints,omitempty"`
-	Labels          map[string]string `json:"labels,omitempty"`
-	ContainerLabels map[string]string `json:"containerLabels,omitempty"`
-	Link            string            `json:"link,omitempty"`
-	Mode            string            `json:"mode,omitempty"`
-	Rank            uint64            `json:"rank,omitempty"`
-	Health          block.Health      `json:"health,omitempty"`
+	Version         int                `json:"version"`
+	Type            string             `json:"type,omitempty"`
+	Name            string             `json:"name,omitempty"`
+	Path            string             `json:"path,omitempty"`
+	Hash            string             `json:"hash,omitempty"`
+	Github          string             `json:"github,omitempty"`
+	Image           Image              `json:"image"`
+	Command         []string           `json:"command,omitempty"`
+	Args            []string           `json:"args,omitempty"`
+	Env             []Env              `json:"env,omitempty"`
+	Volumes         []Volume           `json:"volumes,omitempty"`
+	Configs         []block.FileConfig `json:"configs,omitempty"`
+	Endpoints       []Endpoint         `json:"endpoints,omitempty"`
+	Labels          map[string]string  `json:"labels,omitempty"`
+	ContainerLabels map[string]string  `json:"containerLabels,omitempty"`
+	Link            string             `json:"link,omitempty"`
+	Mode            string             `json:"mode,omitempty"`
+	Rank            uint64             `json:"rank,omitempty"`
+	Health          block.Health       `json:"health,omitempty"`
 }
 
 type Image struct {
@@ -90,6 +91,7 @@ func Encode(current block.Block) File {
 		Mode:            spec.Mode,
 		Rank:            spec.Rank,
 		Health:          spec.Health,
+		Configs:         spec.Configs,
 	}
 	if spec.Type != block.GATEWAY {
 		file.Name = spec.Name
@@ -148,6 +150,9 @@ func (file File) Templates() []block.Template {
 	}
 	for _, volume := range file.Volumes {
 		result = append(result, block.Volume{Type: volume.Type, Source: volume.Source, Target: volume.Target, ReadOnly: volume.ReadOnly})
+	}
+	for _, config := range file.Configs {
+		result = append(result, config)
 	}
 	for _, endpoint := range file.Endpoints {
 		result = append(result, block.Endpoint{Port: endpoint.Port, Protocol: endpoint.Protocol, Virtual: endpoint.Virtual})

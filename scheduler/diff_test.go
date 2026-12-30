@@ -85,6 +85,27 @@ func TestCompareIgnoresEngineDefaults(t *testing.T) {
 	}
 }
 
+func TestCompareTracksConfigContentsNotSwarmIDs(t *testing.T) {
+	spec := func(name, id string) swarmtypes.ServiceSpec {
+		return swarmtypes.ServiceSpec{TaskTemplate: swarmtypes.TaskSpec{
+			ContainerSpec: &swarmtypes.ContainerSpec{Configs: []*swarmtypes.ConfigReference{
+				{ConfigName: name, ConfigID: id, File: &swarmtypes.ConfigReferenceFileTarget{Name: "/etc/config"}},
+			}},
+		}}
+	}
+	source := swarmtypes.Service{Spec: spec("content-v1", "")}
+	desired := source.Spec
+	running := vector.Instance{Service: swarmtypes.Service{Spec: spec("content-v1", "swarm-id")}}
+	projections := []vector.Projection{{Address: "map/1", Source: &source, Vector: &running, Spec: &desired}}
+	if changes := compare(projections); len(changes) != 0 {
+		t.Fatalf("Swarm config ID caused drift: %v", changes)
+	}
+	desired = spec("content-v2", "")
+	if changes := compare(projections); len(changes) != 1 {
+		t.Fatalf("config content change was not reported: %v", changes)
+	}
+}
+
 func TestDetailsPreserveFieldPaths(t *testing.T) {
 	desired := []byte(`{"args":["start","new"],"labels":[{"key":"b","value":"new"},{"key":"a","value":"same"}],"mounts":[{"target":"/data","source":"new"}],"absent":null,"size":9007199254740993}`)
 	actual := []byte(`{"args":["start","old"],"labels":[{"key":"a","value":"same"},{"key":"b","value":"old"}],"mounts":[{"target":"/data","source":"old"}],"size":9007199254740992}`)

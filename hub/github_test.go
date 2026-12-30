@@ -26,12 +26,13 @@ func TestGitHubReadsPinnedBlockStack(t *testing.T) {
 	reply := fmt.Sprintf(`{"sha":%q,"commit":{"tree":{"sha":%q}}}`, revision, tree)
 	manifests := map[string]string{
 		".stack":                 `{"version":1,"type":"gateway","image":{"name":"caddy","version":"2"}}`,
-		".block":                 `{"version":1,"type":"component","name":"/","image":{"name":"wordpress","version":"7.0.2"}}`,
+		".block":                 `{"version":1,"type":"component","name":"/","image":{"name":"wordpress","version":"7.0.2"},"configs":[{"source":"./config/site.json","target":"/etc/site.json"}]}`,
 		"mysql/.block":           `{"version":1,"type":"service","name":"mysql","image":{"name":"mysql","version":"9.7.1"}}`,
-		"dashboard/.block":       `{"version":1,"type":"component","name":"dashboard","image":{"name":"nginx","version":"alpine"}}`,
+		"dashboard/.block":       `{"version":1,"type":"component","name":"dashboard","image":{"name":"nginx","version":"alpine"},"configs":[{"source":"../config/site.json","target":"/etc/dashboard.json"}]}`,
 		"dashboard/mysql/.block": `{"version":1,"type":"service","name":"mysql","image":{"name":"mysql","version":"9.7.1"},"link":"../../mysql"}`,
 	}
-	var heads, pinned, fetched atomic.Int32
+	const config = "{\"site\":\"pinned\"}\n"
+	var heads, pinned, fetched, configs atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodGet {
 			t.Errorf("unexpected method %s", request.Method)
@@ -58,12 +59,21 @@ func TestGitHubReadsPinnedBlockStack(t *testing.T) {
 				entries = append(entries, map[string]string{"path": manifest, "type": "blob", "mode": "100644"})
 			}
 			entries = append(entries,
+				map[string]string{"path": "config/site.json", "type": "blob", "mode": "100644"},
 				map[string]string{"path": "README.md", "type": "blob", "mode": "100644"},
 				map[string]string{"path": "docs/sample/.block", "type": "blob", "mode": "100644"},
 			)
 			json.NewEncoder(writer).Encode(map[string]any{"tree": entries})
 		default:
 			if name, found := strings.CutPrefix(endpoint, "/user/wordpress/"+revision+"/"); found {
+				if name == "config/site.json" {
+					if request.Header.Get("Authorization") != "" || request.URL.RawQuery != "" {
+						t.Error("unexpected config credentials or query")
+					}
+					configs.Add(1)
+					fmt.Fprint(writer, config)
+					return
+				}
 				if content, found := manifests[name]; found {
 					if request.URL.RawQuery != "" {
 						t.Errorf("unexpected manifest query %s", request.URL)
@@ -104,6 +114,12 @@ func TestGitHubReadsPinnedBlockStack(t *testing.T) {
 		if service := targets["/mysql"]; service == nil || service.Inspect().Image.String() != "mysql:9.7.1" {
 			t.Fatalf("incorrect MySQL service: %v", service)
 		}
+		for blockPath, target := range map[string]string{"/": "/etc/site.json", "/dashboard": "/etc/dashboard.json"} {
+			files := targets[blockPath].Inspect().Configs
+			if len(files) != 1 || string(files[0].Data) != config || files[0].Target != target {
+				t.Fatalf("incorrect config for %s: %v", blockPath, files)
+			}
+		}
 		link := targets["/dashboard/mysql"]
 		if link == nil || link.Inspect().Link == nil || link.Inspect().Link.Inspect().Path != "/mysql" {
 			t.Fatalf("incorrect MySQL link: %v", link)
@@ -111,6 +127,9 @@ func TestGitHubReadsPinnedBlockStack(t *testing.T) {
 	}
 	if heads.Load() != 1 || pinned.Load() != 1 || int(fetched.Load()) != 2*len(manifests) {
 		t.Fatalf("unexpected requests: heads=%d pinned=%d manifests=%d", heads.Load(), pinned.Load(), fetched.Load())
+	}
+	if configs.Load() != 4 {
+		t.Fatalf("expected four pinned config reads, got %d", configs.Load())
 	}
 }
 

@@ -503,6 +503,7 @@ func Load(directory string, name string, host string) (map[string]Stack, error) 
 
 type contents interface {
 	Read(name string) (pack.File, error)
+	ReadConfig(name string) ([]byte, error)
 	Directories(name string) ([]string, error)
 }
 
@@ -531,7 +532,7 @@ func build(folder string, name string) (Stack, map[string]pack.File, error) {
 }
 
 func compose(files contents, location, name string) (Stack, map[string]pack.File, error) {
-	router, err := files.Read(pack.Stack)
+	router, err := readManifest(files, pack.Stack)
 	if err != nil {
 		return Stack{}, nil, fmt.Errorf("read router: %w", err)
 	}
@@ -576,10 +577,15 @@ func gateway(router pack.File, name string) (block.Block, error) {
 }
 
 func seed(files contents, parent block.Block, folder string, manifests map[string]pack.File, blocks *[]block.Block) error {
-	file, err := files.Read(path.Join(folder, pack.Block))
+	name := path.Join(folder, pack.Block)
+	file, err := files.Read(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
+	if err != nil {
+		return err
+	}
+	file, err = loadConfigs(files, name, file)
 	if err != nil {
 		return err
 	}

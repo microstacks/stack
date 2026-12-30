@@ -263,6 +263,19 @@ func canonical(spec swarm.ServiceSpec) []byte {
 		if container.Isolation == "default" {
 			container.Isolation = ""
 		}
+		if len(container.Configs) > 0 {
+			// Names identify immutable content; Swarm IDs are assigned at deploy time.
+			container.Configs = make([]*swarm.ConfigReference, 0, len(container.Configs))
+			for _, reference := range task.ContainerSpec.Configs {
+				if reference == nil {
+					container.Configs = append(container.Configs, nil)
+					continue
+				}
+				config := *reference
+				config.ConfigID = ""
+				container.Configs = append(container.Configs, &config)
+			}
+		}
 		task.ContainerSpec = &container
 	}
 	if task.RestartPolicy != nil {

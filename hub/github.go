@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/microstacks/stack/block"
 	"github.com/microstacks/stack/pack"
 )
 
@@ -166,13 +167,16 @@ func (api github) snapshot(repository reference) (snapshot, error) {
 	}
 	files := snapshot{
 		api: api, repository: repository,
-		manifests: map[string]bool{}, directories: map[string][]string{},
+		entries: map[string]bool{}, directories: map[string][]string{},
 	}
 	for _, entry := range tree.Entries {
-		if !fs.ValidPath(entry.Path) || (entry.Path != pack.Stack && path.Base(entry.Path) != pack.Block) {
+		if !fs.ValidPath(entry.Path) {
 			continue
 		}
-		files.manifests[entry.Path] = entry.Type == "blob" && (entry.Mode == "100644" || entry.Mode == "100755")
+		files.entries[entry.Path] = entry.Type == "blob" && (entry.Mode == "100644" || entry.Mode == "100755")
+		if entry.Path != pack.Stack && path.Base(entry.Path) != pack.Block {
+			continue
+		}
 		folder := path.Dir(entry.Path)
 		if folder != "." {
 			parent := path.Dir(folder)
@@ -185,26 +189,12 @@ func (api github) snapshot(repository reference) (snapshot, error) {
 type snapshot struct {
 	api         github
 	repository  reference
-	manifests   map[string]bool
+	entries     map[string]bool
 	directories map[string][]string
 }
 
 func (files snapshot) Read(name string) (pack.File, error) {
-	regular, found := files.manifests[name]
-	if !found {
-		return pack.File{}, &fs.PathError{Op: "read", Path: name, Err: fs.ErrNotExist}
-	}
-	if !regular {
-		return pack.File{}, fmt.Errorf("GitHub manifest %s is not a regular file", name)
-	}
-	segments := strings.Split(name, "/")
-	for index, segment := range segments {
-		segments[index] = url.PathEscape(segment)
-	}
-	repository := files.repository
-	address := files.api.raw + "/" + repository.owner + "/" + repository.name + "/" +
-		repository.revision + "/" + strings.Join(segments, "/")
-	payload, err := files.api.get(address, "")
+	payload, err := files.readFile(name, "manifest", limit)
 	if err != nil {
 		return pack.File{}, err
 	}
@@ -213,6 +203,32 @@ func (files snapshot) Read(name string) (pack.File, error) {
 		return pack.File{}, fmt.Errorf("decode %s: %w", name, err)
 	}
 	return file, nil
+}
+
+func (files snapshot) ReadConfig(name string) ([]byte, error) {
+	return files.readFile(name, "config", block.MaxConfigBytes)
+}
+
+func (files snapshot) readFile(name, kind string, maxBytes int64) ([]byte, error) {
+	regular, found := files.entries[name]
+	if !found {
+		return nil, &fs.PathError{Op: "read", Path: name, Err: fs.ErrNotExist}
+	}
+	if !regular {
+		return nil, fmt.Errorf("GitHub %s %s is not a regular file", kind, name)
+	}
+	segments := strings.Split(name, "/")
+	for index, segment := range segments {
+		segments[index] = url.PathEscape(segment)
+	}
+	repository := files.repository
+	address := files.api.raw + "/" + repository.owner + "/" + repository.name + "/" +
+		repository.revision + "/" + strings.Join(segments, "/")
+	request, err := remoteRequest(address, "")
+	if err != nil {
+		return nil, err
+	}
+	return readResponseLimit(files.api.client, "GitHub", request, maxBytes)
 }
 
 func (files snapshot) Directories(name string) ([]string, error) {
@@ -264,6 +280,10 @@ func remoteRequest(address, accept string) (*http.Request, error) {
 }
 
 func readResponse(client *http.Client, source string, request *http.Request) ([]byte, error) {
+	return readResponseLimit(client, source, request, limit)
+}
+
+func readResponseLimit(client *http.Client, source string, request *http.Request, maxBytes int64) ([]byte, error) {
 	address := request.URL.String()
 	response, err := client.Do(request)
 	if err != nil {
@@ -281,11 +301,11 @@ func readResponse(client *http.Client, source string, request *http.Request) ([]
 		}
 		return nil, fmt.Errorf("%s %s: %s", source, address, response.Status)
 	}
-	payload, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	payload, err := io.ReadAll(io.LimitReader(response.Body, maxBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read %s %s: %w", source, address, err)
 	}
-	if len(payload) > limit {
+	if int64(len(payload)) > maxBytes {
 		return nil, fmt.Errorf("%s response for %s exceeds size limit", source, address)
 	}
 	return payload, nil
