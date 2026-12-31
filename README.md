@@ -151,6 +151,10 @@ The same Block Stack can therefore be deployed across different computing enviro
 
 Building from source requires Go 1.26 or newer.
 
+Deployed vectors receive `MICROSTACKS_DEPLOY_HOST` with the selected hostname
+or explicit IP address (bracketed for IPv6). This lets a router and an app
+agree on the browser-facing host without changing their manifests.
+
 ```go
 package main
 

@@ -50,6 +50,8 @@ const (
 	ingress      = "com.microstacks.edge.local"
 )
 
+const deployHostEnv = "MICROSTACKS_DEPLOY_HOST"
+
 type Map struct {
 	Name     string
 	Control  string
@@ -691,6 +693,7 @@ func linked(labels map[string]string) bool {
 func rewriteEnv(envs []string, current Map, index int, gateway bool) []string {
 	result := append([]string(nil), envs...)
 	result = setEnv(result, "INSTANCE", strconv.Itoa(index))
+	result = setEnv(result, deployHostEnv, deploymentHost(current))
 	if gateway {
 		domain := current.Name
 		if current.DNS != "" {
@@ -708,6 +711,19 @@ func rewriteEnv(envs []string, current Map, index int, gateway bool) []string {
 		result = setEnv(result, "DNS", loopback(1))
 	}
 	return result
+}
+
+func deploymentHost(current Map) string {
+	if current.DNS != "" {
+		return current.DNS
+	}
+	if ip := net.ParseIP(strings.Trim(current.Address, "[]")); ip != nil && !ip.IsUnspecified() {
+		if ip.To4() == nil {
+			return "[" + ip.String() + "]"
+		}
+		return ip.String()
+	}
+	return current.Name
 }
 
 func setEnv(envs []string, key, value string) []string {

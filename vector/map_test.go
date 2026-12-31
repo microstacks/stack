@@ -162,6 +162,31 @@ func TestVectorSpecUsesMappedDNSNameForRouter(t *testing.T) {
 	}
 }
 
+func TestDeployHostEnvironment(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		address string
+		dns     string
+		want    string
+	}{
+		{name: "chosen.local", dns: "chosen.local", want: "chosen.local"},
+		{name: "default.local", address: "127.42.0.3", want: "127.42.0.3"},
+		{name: "default.local", address: "::1", want: "[::1]"},
+		{name: "default.local", address: "0.0.0.0", want: "default.local"},
+		{name: "default.local", dns: "chosen.local", address: "0.0.0.0", want: "chosen.local"},
+	} {
+		for _, router := range []bool{false, true} {
+			spec := &swarmtypes.ContainerSpec{Env: rewriteEnv(
+				[]string{"MICROSTACKS_DEPLOY_HOST=wrong.local"},
+				Map{Name: tc.name, Address: tc.address, DNS: tc.dns}, 1, router,
+			)}
+			if got := envValue(spec, deployHostEnv); got != tc.want {
+				t.Errorf("deploy host for %q (%s), router=%v: got %q, want %q", tc.name, tc.address, router, got, tc.want)
+			}
+		}
+	}
+}
+
 func TestVectorSpecExposesDeployedRouterToEdge(t *testing.T) {
 	source := swarmtypes.Service{Spec: swarmtypes.ServiceSpec{
 		Annotations: swarmtypes.Annotations{Labels: map[string]string{
